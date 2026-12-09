@@ -1,0 +1,171 @@
+# Swint' setup (step 2)
+
+1. Supabase > SQL editor: run `supabase/migrations/001_schema.sql`.
+1b. Then run `supabase/migrations/002_items_reps.sql` (photos bucket, course reps, tighter rules).
+2. Supabase > Project settings > API: copy the URL and anon key into `.env` (VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY).
+2b. Firebase Console > Authentication > Sign-in method: enable Google. Under Authentication > Settings > Authorized domains, add every hostname used to open the app (for example `localhost`, `127.0.0.1`, and the current LAN hostname `192.168.1.178`; do not include a scheme or port). Also add the production hostname before launch. Firebase will reject Google OAuth from any hostname not listed.
+3. Set Edge Function secrets (never put these in `.env`):
+   supabase secrets set FIREBASE_PROJECT_ID=... SUPER_ADMIN_EMAIL=you@example.com SB_JWT_SECRET=...
+   SB_JWT_SECRET is the JWT secret from Project settings > API (legacy JWT secret).
+4. Deploy: supabase functions deploy session --no-verify-jwt
+5. Sign up with the Super Admin email (verify it). You land in /admin automatically.
+
+# Step 4: payments
+
+1. Run `supabase/migrations/003_payments.sql`.
+2. Add these secrets (Supabase > Edge Functions > Secrets, or `supabase secrets set ...`):
+   PAYSTACK_SECRET_KEY     (Paystack dashboard > Settings > API keys. Use the TEST key first)
+   OPAY_MERCHANT_ID, OPAY_PUBLIC_KEY, OPAY_SECRET_KEY   (OPay merchant dashboard, sandbox first)
+   OPAY_BASE_URL           (https://testapi.opaycheckout.com for sandbox; https://liveapi.opaycheckout.com for live)
+   APP_URL                 (http://localhost:5173 while testing, or the actual Vite port; your real site address later)
+3. Deploy every function:
+   supabase functions deploy pay-init pay-status paystack-webhook opay-webhook qr-token verify-qr payout --no-verify-jwt
+4. Paystack dashboard > Settings > API Keys & Webhooks > Webhook URL:
+   https://<your-project-ref>.supabase.co/functions/v1/paystack-webhook
+   (OPay's callback URL is sent with each payment, nothing to configure.)
+5. Test with Paystack's test cards before going live.
+
+# Step 5: Super Admin and legacy level tracking
+
+1. Run `supabase/migrations/004_admin.sql`.
+2. Redeploy the session function (this legacy version saves a student's numeric level):
+   supabase functions deploy session --no-verify-jwt
+3. Migration 013 replaces this level selector with Super Admin-managed Programme and Class/Cohort choices. Keep this migration in order for existing installations.
+
+# Step 6: course joining, legal pages, readable font
+
+1. Run `supabase/migrations/005_courses_join.sql`.
+2. Redeploy the payment starter (it now checks the student joined the course):
+   supabase functions deploy pay-init --no-verify-jwt
+3. Fill in `.env` (website) and `supabase/secrets.env` (server), then:
+   supabase secrets set --env-file supabase/secrets.env
+4. Edit `src/config.js` with your real support email, X, GitHub and WhatsApp links.
+5. Have a lawyer review the text in `src/pages/Legal.jsx` before launch.
+
+# Step 7: lecturer-owned collections
+
+1. Run `supabase/migrations/006_lecturer_collections_only.sql` after the previous migrations.
+2. Approved lecturers can publish collection items for their courses. Students and course reps cannot create them.
+
+# Step 8: course-rep invitations
+
+1. Run `supabase/migrations/007_course_rep_invitations.sql` after migration 006. This disables direct course-rep assignment; the invited student must accept the email using their existing verified account.
+2. Verify a sender domain in Resend, add these values to `supabase/secrets.env` (do not commit that file), then upload them:
+   - `RESEND_API_KEY` — the Resend API key.
+   - `RESEND_FROM` — a sender address on the verified domain, for example `Swint' <no-reply@your-domain.com>`.
+   - `INVITE_APP_URL` — the public app URL used in invitation links (for local testing, use the actual Vite port).
+   Run `supabase secrets set --env-file supabase/secrets.env --remote=nuukknqtpugtknqyygbp`.
+3. Deploy the Edge Functions:
+   `supabase functions deploy invite-course-rep accept-course-rep --remote=nuukknqtpugtknqyygbp --no-verify-jwt`
+4. In the lecturer dashboard, invite an existing student at the same school. The current rep remains active until the invitee accepts; replacing a rep closes that rep's open items.
+
+The campus-payment illustration is bundled locally; the app does not fetch artwork from a third-party host at runtime.
+
+# Step 9: student institution and department updates
+
+1. Run `supabase/migrations/008_student_academic_profile_edits.sql` after migration 007.
+2. Deploy the updated session function, which now saves a department selected during student onboarding:
+   `supabase functions deploy session --remote=nuukknqtpugtknqyygbp --no-verify-jwt`
+3. Students can change their institution and/or department up to three times. Institution changes are blocked while they are a course rep; old course enrollments are removed when they change institution. Payment history remains unchanged.
+
+# Step 10: site settings, themes, and testimonials
+
+1. Run `supabase/migrations/009_site_customization.sql` after migration 008, then run `supabase/migrations/010_update_brand_marquee.sql`.
+2. The Super Admin's **Site settings** tab controls the global theme, landing headline and introduction, footer contact details, social links, and bank/payment-provider ticker.
+3. Choose from ten curated institutional palettes. The saved public theme applies to visitors who are not signed in to an institution.
+4. Add testimonials only when you have a real quote and permission to publish it. New entries stay as drafts until you publish them; the landing page does not display invented reviews.
+5. The footer defaults to `builds2027@gmail.com` and WhatsApp `+234 813 798 1597`. Social profile icons stay unlinked until their URLs are entered in Site settings.
+6. The two-row marquee uses the single brand lineup saved by migration 010 in both rows; the second row moves in the opposite direction. It includes banks, payment providers, and Federal Polytechnic Nekede. Only names with bundled artwork are shown; logos are muted, not endorsements or a promise that a provider is enabled.
+7. Logo sources and reuse terms are documented in `public/bank-logos/LICENSE.md`.
+
+# Step 11: Admin and lecturer account workflows
+
+1. Run `supabase/migrations/011_admin_portal_workflows.sql` after migrations 009 and 010.
+2. Deploy the updated session and Edge Functions (the shared authorization helper now rejects disabled accounts):
+   `supabase functions deploy session pay-init pay-status paystack-webhook opay-webhook qr-token verify-qr payout invite-course-rep accept-course-rep --no-verify-jwt`
+3. Super Admin navigation can be docked left, right, top, or bottom. Its position is saved in this browser.
+4. The **People** section can move a lecturer to an active institution, optionally archiving their unarchived items. Disabling access retains data and can be reversed. Permanent deletion is separately protected by three matching answers and removes the account's linked Swint records.
+5. Lecturers can change their own institution under **Account**, and must choose whether to keep existing items active at their prior institution or archive them.
+6. Archived items with no payment records can be permanently deleted after confirming the item title, item ID, and the exact phrase `DELETE PERMANENTLY`. Any item referenced by a payment is retained to preserve receipts.
+7. **Site settings** now supports uploading landing and sign-in/onboarding illustrations to the public `site-assets` bucket. Only Super Admins can upload or delete those assets. Use JPG, PNG, or WebP up to 5 MB.
+8. File selection is styled in the lecturer item form and Admin illustration controls. Paystack and OPay are displayed with their local logos.
+9. Super Admin overview includes a bar chart for student payers by school and a pie chart for payments by provider; RPC errors are shown in the dashboard instead of leaving it on a loading state.
+
+# Step 14: institution themes and permanent account deletion
+
+1. Run `supabase/migrations/014_tenant_themes_and_account_deletion.sql` after migration 013. It adds theme settings to institutions, migrates the saved global theme to the new preset set, and creates the protected database cleanup function.
+2. In Super Admin → **Schools**, select a theme while adding an institution or open **Configure theme** for an existing institution. Choose one of ten palettes or set custom primary and accent colors; the live preview shows a course payment card, button, and Paid badge.
+3. Signed-in students and lecturers automatically receive their institution's theme throughout their portal and receipts. Visitors without an institution use the saved public theme, which defaults to Academic Prestige. The colors and fonts use semantic CSS tokens; Tailwind opacity utilities such as `bg-primary/10` are configured.
+4. Permanent deletion removes the selected Supabase profile, payout details, linked courses, items, photos, and Swint payment rows. Delete the user's Firebase Authentication account separately before removing their Supabase profile. The Edge Function does not need Google service-account credentials; it uses the Supabase service role and verifies the caller is a Super Admin. The UI asks for one confirmation. Deletion remains blocked while there are pending/flagged payments or an unpaid OPay payout. It does not reverse payments or erase records held by Paystack, OPay, or banks.
+5. Deploy the Supabase-only cleanup function with the existing custom session-token check:
+   `supabase functions deploy admin-delete-account --no-verify-jwt --project-ref YOUR_PROJECT_REF`
+6. If storage or database cleanup fails, the Admin UI reports the failing step. The profile may remain disabled while cleanup is incomplete; resolve the reported issue and retry.
+
+# Step 12: Institution, faculty/school, and department directory
+
+1. Run `supabase/migrations/012_institution_academic_hierarchy.sql` after migration 011.
+2. The initial profile hierarchy is **Institution → Faculty or School → Department**. Faculty and School are alternate unit types at the same level.
+3. Before new students or lecturers can complete onboarding, sign in as Super Admin and open **Academic directory**. For each active institution, add its faculties or schools, then add each unit's departments. Approved lecturers can manage their own institution's directory after migration 015.
+4. Existing department records are kept under an **Unassigned departments** school unit when the migration runs. Add the correct faculty/school entries; existing users can select their correct unit and department under their account settings.
+5. Redeploy the session function so onboarding verifies the institution, faculty/school, and department IDs:
+   `supabase functions deploy session --no-verify-jwt --project-ref YOUR_PROJECT_REF`
+6. Students and lecturers choose institution, faculty/school, and department during onboarding. The server verifies that each selection belongs to its parent.
+
+# Step 13: programmes, cohorts, and payment audiences
+
+1. Run `supabase/migrations/013_programme_and_student_cohorts.sql` after migration 012.
+2. Initially, use Super Admin → **Academic directory** to add each department's programmes and each programme's class/cohort entries. After migration 015, approved lecturers can manage these entries from **Lecturer → Academic directory**. A cohort name can include the class and academic year, for example `ND II · 2026/27`; there is no separate level field in the new profile flow.
+3. Students choose **Institution → Faculty/School → Department → Programme → Class/Cohort** during onboarding and can update it under **Student → Account**. Lecturers' profiles stop at Department.
+4. Lecturers assign a Programme and Class/Cohort to each course in **Courses**. Existing courses can be assigned a target there too. Every new payment item inherits and snapshots that course target.
+5. Students only see courses and course payment items for their selected cohort. A payment item shows its purpose, course, lecturer, collector, institution, faculty/school, department, programme, and cohort so students can tell what they are paying for and who receives it.
+6. Existing open course items without a verified cohort are closed by this migration; their records and receipts are retained. Set a target on each legacy course before publishing new items. Existing course-item payment history remains intact.
+7. Redeploy `session`, `pay-init`, `invite-course-rep`, and `verify-qr` so onboarding, checkout, course-rep invitations, and receipt verification enforce/show the programme and cohort:
+   `supabase functions deploy session pay-init invite-course-rep verify-qr --no-verify-jwt --project-ref YOUR_PROJECT_REF`
+8. If onboarding still reports “Choose your level,” the deployed `session` function is older than this registration flow. Confirm migration 013 has been applied, redeploy `session`, then sign in with the same account and complete onboarding again; do not create a second account.
+
+# Step 15: lecturer-managed academic directory
+
+1. Run `supabase/migrations/015_lecturer_academic_directory.sql` after migration 014.
+2. Deploy the updated onboarding validator:
+   `supabase functions deploy session --no-verify-jwt --project-ref YOUR_PROJECT_REF`
+3. Approved lecturers can use **Lecturer → Academic directory** to add and manage faculties/schools, departments, programmes, and classes/cohorts for their institution. They cannot create or change institutions.
+4. Removing an entry requires two confirmation prompts. If it is linked to students, courses, items, or another directory level, it is deactivated and its records are preserved; otherwise it is permanently deleted. Deactivated entries can be reactivated from the same directory.
+
+# How Paystack and OPay payments work
+
+The payment flow is already implemented. The browser asks the `pay-init` Edge Function to start a payment; the function creates a pending record and calls Paystack or OPay using server-side secrets. The browser is redirected to that provider's checkout. Swint does not mark a payment as paid just because the browser returned: `pay-status` or a provider webhook verifies the transaction with the gateway and checks the amount before settling it.
+
+1. Create Paystack and OPay merchant accounts and use their test/sandbox credentials first.
+2. Put `PAYSTACK_SECRET_KEY`, `OPAY_MERCHANT_ID`, `OPAY_PUBLIC_KEY`, `OPAY_SECRET_KEY`, `OPAY_BASE_URL`, and `APP_URL` in Supabase Edge Function secrets (or a local, untracked `supabase/secrets.env`). The Paystack webhook signature is checked with `PAYSTACK_SECRET_KEY`; there is no separate `PAYSTACK_WEBHOOK_SECRET`. Keep secrets out of `.env`, frontend code, and any `VITE_` variable. The browser only needs the Supabase URL and public anon key.
+3. For OPay testing, use `https://testapi.opaycheckout.com`; use `https://liveapi.opaycheckout.com` only after going live. Set `APP_URL` to the exact local app origin while testing (for example `http://localhost:5173`) and to the public site URL in production.
+4. Upload the secrets to the intended project with `supabase secrets set --env-file supabase/secrets.env --project-ref YOUR_PROJECT_REF`.
+5. Deploy the payment functions from Step 4 and point Paystack's webhook URL to `https://YOUR_PROJECT_REF.supabase.co/functions/v1/paystack-webhook`. OPay receives its callback URL in the payment request.
+6. Make a small test payment and confirm it appears as successful only after the provider confirms it. OPay collections are held for the Super Admin to mark as paid out to the collector.
+7. The receipt QR contains a short-lived verification token and refreshes every 30 seconds. A small Swint' mark is centered on it; high error correction helps scanners read the code.
+
+## Enable Paystack for a collection
+
+1. In Supabase, set `PAYSTACK_SECRET_KEY` under **Project Settings → Edge Functions → Secrets**. Use the Paystack **test secret key** while testing. Never put this secret in `.env`, a `VITE_` variable, or frontend code.
+2. Deploy the payout and payment functions to the same Supabase project as the site:
+   `supabase functions deploy payout pay-init --no-verify-jwt --project-ref YOUR_PROJECT_REF`
+   The bank picker calls `payout`; checkout calls `pay-init`.
+3. In the lecturer dashboard, open **Payments → Add bank account**. Pick a bank and enter the account number. Swint asks Paystack to verify the account name before saving it as a Paystack subaccount.
+4. When creating an item, leave **Paystack** checked and uncheck **OPay** under **Payment methods** to make that item Paystack-only. This setting is per item; existing items are not changed.
+5. If the bank list fails, the form now reports an error and offers a retry instead of displaying “Loading banks…” indefinitely. Check that the payout function is deployed, the secret is present and valid, and the `payout` function logs show a successful Paystack `/bank` response.
+6. For real collections, finish Paystack account verification and replace the test secret with the live secret in Supabase. Deploy `payout` and `pay-init` against the same project and test a small payment.
+
+Before going live, replace test credentials with live credentials and rotate any provider or Supabase secrets that may have been exposed.
+
+## Walk through a Paystack test payment
+
+1. In the Paystack dashboard, switch to **Test Mode** and copy the **Test Secret Key** (starts with `sk_test_`). Do not use a live key for this walkthrough.
+2. Use a development Supabase project, not the one serving real payments. In that project's **Project Settings → Edge Functions → Secrets**, set `PAYSTACK_SECRET_KEY` to the test key and `APP_URL` to `http://localhost:5173`. Never paste the key into the website `.env`, browser, or source code.
+3. Deploy the payment functions to that same Supabase project:  
+   `supabase functions deploy payout pay-init pay-status paystack-webhook --no-verify-jwt --project-ref YOUR_PROJECT_REF`
+4. In the Paystack dashboard's **Test Mode** settings, set the webhook URL to `https://YOUR_PROJECT_REF.supabase.co/functions/v1/paystack-webhook`. This lets Paystack notify the app; the app also independently verifies the transaction before marking it paid.
+5. In Swint, use a separate test lecturer/collector and student account. Approve the lecturer, add a payout account using Paystack-supported test details, and create an item with **Paystack enabled**. The student must be eligible for that item and must not be its collector.
+6. Sign in as the student, start the payment with Paystack, then use a card number, expiry, CVV, and any required OTP from Paystack's official **Test Payments** documentation. These are simulation details only; never enter a real card. The test checkout must be in Test Mode.
+7. Return to Swint and wait for confirmation. Check the student receipt and the Paystack **Test Mode** transaction list. Swint should show Paid only after its server-side Paystack verification succeeds. Also test a declined test scenario to check the failure path.
+8. Before accepting real payments, change `PAYSTACK_SECRET_KEY` to the **Live Secret Key** only in the production Supabase project's Edge Function secrets, configure that project's live webhook URL in Paystack Live Mode, and verify a small real transaction. Do not mix test and live keys or overwrite production secrets while learning.
+
+Paystack-hosted test card details and any test-bank information can change; use the current values in Paystack's official [Test Payments documentation](https://paystack.com/docs/payments/test-payments/).

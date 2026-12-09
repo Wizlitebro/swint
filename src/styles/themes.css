@@ -1,0 +1,140 @@
+:root,
+[data-theme="academic-prestige"] {
+  --bg-canvas: 247 246 242;
+  --bg-surface: 255 255 255;
+  --bg-elevated: 241 239 233;
+  --color-primary: 19 42 70;
+  --color-primary-fg: 255 255 255;
+  --color-accent: 227 168 69;
+  --color-accent-fg: 19 42 70;
+  --color-success: 21 128 61;
+  --text-primary: 17 24 39;
+  --text-secondary: 75 85 99;
+  --border-subtle: 229 231 235;
+}
+
+[data-theme="fedpoly-emerald-gold"] {
+  --bg-canvas: 246 248 246;
+  --bg-surface: 255 255 255;
+  --bg-elevated: 237 242 238;
+  --color-primary: 11 79 50;
+  --color-primary-fg: 255 255 255;
+  --color-accent: 217 155 38;
+  --color-accent-fg: 16 33 25;
+  --color-success: 21 128 61;
+  --text-primary: 16 33 25;
+  --text-secondary: 76 94 85;
+  --border-subtle: 216 226 220;
+}
+
+[data-theme="unilag-maroon-gold"] {
+  --bg-canvas: 250 248 245;
+  --bg-surface: 255 255 255;
+  --bg-elevated: 243 238 232;
+  --color-primary: 112 25 45;
+  --color-primary-fg: 255 255 255;
+  --color-accent: 212 160 23;
+  --color-accent-fg: 31 18 21;
+  --color-success: 22 128 61;
+  --text-primary: 31 22 24;
+  --text-secondary: 94 82 85;
+  --border-subtle: 232 224 218;
+}
+
+[data-theme="unn-lion-green"] {
+  --bg-canvas: 245 249 246;
+  --bg-surface: 255 255 255;
+  --bg-elevated: 234 243 236;
+  --color-primary: 16 107 58;
+  --color-primary-fg: 255 255 255;
+  --color-accent: 234 179 8;
+  --color-accent-fg: 15 35 22;
+  --color-success: 21 128 61;
+  --text-primary: 15 35 22;
+  --text-secondary: 71 95 80;
+  --border-subtle: 212 228 217;
+}
+
+[data-theme="ui-royal-blue"] {
+  --bg-canvas: 247 249 252;
+  --bg-surface: 255 255 255;
+  --bg-elevated: 238 243 250;
+  --color-primary: 24 68 142;
+  --color-primary-fg: 255 255 255;
+  --color-accent: 230 168 34;
+  --color-accent-fg: 17 24 39;
+  --color-success: 21 128 61;
+  --text-primary: 15 23 42;
+  --text-secondary: 71 85 105;
+  --border-subtle: 222 230 242;
+}
+
+[data-theme="uniben-purple-gold"] {
+  --bg-canvas: 249 247 252;
+  --bg-surface: 255 255 255;
+  --bg-elevated: 241 236 249;
+  --color-primary: 88 28 135;
+  --color-primary-fg: 255 255 255;
+  --color-accent: 217 155 38;
+  --color-accent-fg: 30 16 46;
+  --color-success: 21 128 61;
+  --text-primary: 30 16 46;
+  --text-secondary: 91 80 110;
+  --border-subtle: 228 221 240;
+}
+
+[data-theme="uniilorin-teal-amber"] {
+  --bg-canvas: 246 250 250;
+  --bg-surface: 255 255 255;
+  --bg-elevated: 235 244 244;
+  --color-primary: 15 92 98;
+  --color-primary-fg: 255 255 255;
+  --color-accent: 217 119 6;
+  --color-accent-fg: 255 255 255;
+  --color-success: 21 128 61;
+  --text-primary: 17 34 36;
+  --text-secondary: 75 96 99;
+  --border-subtle: 214 230 230;
+}
+
+[data-theme="crimson-heritage"] {
+  --bg-canvas: 251 248 248;
+  --bg-surface: 255 255 255;
+  --bg-elevated: 245 238 238;
+  --color-primary: 153 27 27;
+  --color-primary-fg: 255 255 255;
+  --color-accent: 30 41 59;
+  --color-accent-fg: 255 255 255;
+  --color-success: 21 128 61;
+  --text-primary: 28 25 23;
+  --text-secondary: 87 83 78;
+  --border-subtle: 235 225 225;
+}
+
+[data-theme="campus-fintech"] {
+  --bg-canvas: 248 250 252;
+  --bg-surface: 255 255 255;
+  --bg-elevated: 241 245 249;
+  --color-primary: 11 164 219;
+  --color-primary-fg: 255 255 255;
+  --color-accent: 1 27 51;
+  --color-accent-fg: 255 255 255;
+  --color-success: 5 150 105;
+  --text-primary: 15 23 42;
+  --text-secondary: 71 85 105;
+  --border-subtle: 226 232 240;
+}
+
+[data-theme="midnight-vault"] {
+  --bg-canvas: 11 17 32;
+  --bg-surface: 17 28 51;
+  --bg-elevated: 26 41 71;
+  --color-primary: 245 158 11;
+  --color-primary-fg: 11 17 32;
+  --color-accent: 56 189 248;
+  --color-accent-fg: 11 17 32;
+  --color-success: 34 197 94;
+  --text-primary: 248 250 252;
+  --text-secondary: 148 163 184;
+  --border-subtle: 30 41 59;
+}

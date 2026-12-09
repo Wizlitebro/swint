@@ -1,0 +1,93 @@
+import { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import { onAuthStateChanged } from 'firebase/auth';
+import { Navigate, useLocation } from 'react-router-dom';
+import { auth } from './firebase';
+import { loadSession, clearSession } from './session';
+import { sb } from './supabase';
+import { applyInstitutionTheme, DEFAULT_THEME_ID } from './lib/themes.ts';
+import { useSiteSettings } from './siteSettings.jsx';
+
+const Ctx = createContext({ user: null, profile: null, ready: false });
+export const useAuth = () => useContext(Ctx);
+
+export function AuthProvider({ children }) {
+  const [s, setS] = useState({ user: null, profile: null, ready: false, needsOnboarding: false, error: '' });
+  const [themeError, setThemeError] = useState('');
+  const { settings } = useSiteSettings();
+  const sync = useCallback(async (user, onboard) => {
+    if (!user || !user.emailVerified) { clearSession(); setS({ user, profile: null, ready: true, needsOnboarding: false, error: '' }); return null; }
+    try {
+      const d = await loadSession(user, onboard);
+      setS({ user, profile: d.profile, ready: true, needsOnboarding: !d.profile, error: '' });
+      return d;
+    } catch (e) {
+      if (onboard) throw e;
+      setS({ user, profile: null, ready: true, needsOnboarding: false, error: e.message });
+      return null;
+    }
+  }, []);
+  useEffect(() => onAuthStateChanged(auth, (u) => { setS((p) => ({ ...p, ready: false })); sync(u); }), [sync]);
+  useEffect(() => {
+    if (!s.ready) return undefined;
+    let active = true;
+    const schoolId = s.profile?.school_id;
+    setThemeError('');
+    if (!schoolId) {
+      applyInstitutionTheme(settings.theme || DEFAULT_THEME_ID);
+      return undefined;
+    }
+
+    applyInstitutionTheme(DEFAULT_THEME_ID);
+    sb.from('schools').select('theme_id,primary_hex,accent_hex').eq('id', schoolId).maybeSingle()
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error || !data) {
+          const message = error?.message || 'The profile institution could not be found.';
+          console.error('Could not load the institution theme:', message);
+          setThemeError(`Could not load your institution's theme. Showing the default theme instead. ${message}`);
+          applyInstitutionTheme(DEFAULT_THEME_ID);
+          return;
+        }
+        applyInstitutionTheme(data);
+      })
+      .catch((error) => {
+        if (!active) return;
+        console.error('Could not load the institution theme:', error);
+        setThemeError(`Could not load your institution's theme. Showing the default theme instead. ${error.message}`);
+        applyInstitutionTheme(DEFAULT_THEME_ID);
+      });
+    return () => { active = false; };
+  }, [s.ready, s.profile?.school_id, settings.theme]);
+  const value = { ...s, themeError, refresh: () => sync(auth.currentUser), onboard: (b) => sync(auth.currentUser, b) };
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
+
+export const homeFor = (role) => ({ student: '/student', lecturer: '/lecturer', super_admin: '/admin' }[role] || '/login');
+
+// roles omitted = any signed-in, verified user with a profile
+export function RequireAuth({ roles, children }) {
+  const { user, profile, ready, needsOnboarding, error } = useAuth();
+  const location = useLocation();
+  if (!ready) return <p className="wrap" style={{ padding: '4rem 0' }}>Loading...</p>;
+  if (!user) return <Navigate to="/login" replace state={{ from: location }} />;
+  if (!user.emailVerified) return <Navigate to="/verify-email" replace state={{ from: location }} />;
+  if (error) return <main className="wrap" style={{ padding: '4rem 0' }}><p className="error">{error}</p></main>;
+  if (needsOnboarding) return <Navigate to="/onboarding" replace />;
+  if (roles && !roles.includes(profile.role)) return <Navigate to={homeFor(profile.role)} replace />;
+  return children;
+}
+
+const MESSAGES = {
+  'auth/email-already-in-use': 'This email already has an account. Log in instead.',
+  'auth/invalid-credential': 'Email or password is wrong. Check both and try again.',
+  'auth/wrong-password': 'Email or password is wrong. Check both and try again.',
+  'auth/user-not-found': 'No account uses this email. Sign up first.',
+  'auth/weak-password': 'Use a password of at least 8 characters.',
+  'auth/invalid-email': 'Enter a valid email address.',
+  'auth/too-many-requests': 'Too many attempts. Wait a few minutes and try again.',
+  'auth/popup-closed-by-user': 'Google sign-in was closed before it finished.',
+  'auth/unauthorized-domain': 'Google sign-in is not enabled for this site address. Add this hostname in Firebase Console under Authentication → Settings → Authorized domains, then try again.',
+  'auth/operation-not-allowed': 'Google sign-in is not enabled for this Firebase project. Enable the Google provider in Firebase Console under Authentication → Sign-in method.',
+  'auth/network-request-failed': 'No connection. Check your network and try again.',
+};
+export const friendly = (err) => MESSAGES[err.code] || 'Something went wrong. Try again.';

@@ -1,0 +1,171 @@
+import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useAuth } from '../auth.jsx';
+import { sb } from '../supabase';
+import { Shell, Field } from './Auth.jsx';
+
+export default function Onboarding() {
+  const nav = useNavigate();
+  const { user, onboard } = useAuth();
+  const [schools, setSchools] = useState(null);
+  const [units, setUnits] = useState(null);
+  const [departments, setDepartments] = useState(null);
+  const [programmes, setProgrammes] = useState(null);
+  const [cohorts, setCohorts] = useState(null);
+  const [f, setF] = useState({ role: 'student', school_id: '', academic_unit_id: '', department_id: '', programme_id: '', cohort_id: '', full_name: user?.displayName || '' });
+  const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    sb.from('schools').select('id,name,short_name').eq('active', true).order('name')
+      .then(({ data, error }) => {
+        if (error) setErr('Could not load institutions. Refresh the page and try again.');
+        else setSchools(data);
+      })
+      .catch(() => setErr('Could not load institutions. Refresh the page and try again.'));
+  }, []);
+  useEffect(() => {
+    if (!f.school_id) { setUnits([]); return; }
+    let active = true;
+    setUnits(null);
+    setDepartments(null);
+    sb.from('academic_units').select('id,name,unit_type').eq('school_id', f.school_id).eq('active', true).order('name')
+      .then(({ data, error }) => {
+        if (active) {
+          if (error) {
+            setErr('Could not load faculties and schools for this institution.');
+            setUnits([]);
+          }
+          else setUnits(data || []);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setErr('Could not load faculties and schools for this institution.');
+          setUnits([]);
+        }
+      });
+    return () => { active = false; };
+  }, [f.school_id]);
+  useEffect(() => {
+    if (!f.academic_unit_id) { setDepartments([]); return; }
+    let active = true;
+    setDepartments(null);
+    sb.from('departments').select('id,name').eq('academic_unit_id', f.academic_unit_id).eq('active', true).order('name')
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) {
+          setErr('Could not load departments for this faculty or school.');
+          setDepartments([]);
+        } else setDepartments(data || []);
+      })
+      .catch(() => {
+        if (active) {
+          setErr('Could not load departments for this faculty or school.');
+          setDepartments([]);
+        }
+      });
+    return () => { active = false; };
+  }, [f.academic_unit_id]);
+  useEffect(() => {
+    if (!f.department_id) { setProgrammes([]); return; }
+    let active = true;
+    setProgrammes(null);
+    setCohorts(null);
+    sb.from('academic_programmes').select('id,name').eq('department_id', f.department_id).eq('active', true).order('name')
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) {
+          setErr('Could not load programmes for this department.');
+          setProgrammes([]);
+        } else setProgrammes(data || []);
+      })
+      .catch(() => {
+        if (active) {
+          setErr('Could not load programmes for this department.');
+          setProgrammes([]);
+        }
+      });
+    return () => { active = false; };
+  }, [f.department_id]);
+  useEffect(() => {
+    if (!f.programme_id) { setCohorts([]); return; }
+    let active = true;
+    setCohorts(null);
+    sb.from('academic_cohorts').select('id,name').eq('programme_id', f.programme_id).eq('active', true).order('name')
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) {
+          setErr('Could not load classes or cohorts for this programme.');
+          setCohorts([]);
+        } else setCohorts(data || []);
+      })
+      .catch(() => {
+        if (active) {
+          setErr('Could not load classes or cohorts for this programme.');
+          setCohorts([]);
+        }
+      });
+    return () => { active = false; };
+  }, [f.programme_id]);
+  const submit = async (e) => {
+    e.preventDefault(); setErr(''); setBusy(true);
+    try { await onboard(f); nav('/dashboard', { replace: true }); } catch (x) {
+      const detail = x instanceof Error ? x.message : String(x);
+      setErr(/choose (your )?(academic )?level/i.test(detail)
+        ? 'The registration service is still using the old level-based setup. Ask the administrator to apply migration 013 and redeploy the session function, then sign in again to finish setting up this account.'
+        : detail);
+    } finally { setBusy(false); }
+  };
+  return (
+    <Shell title="Set up your space" sub="Choose how you will use Swint'. You cannot change this later without an administrator." caption="Choose your campus. Find your place." scene="pair">
+      <form onSubmit={submit} className="stack">
+        <div className="choice" role="radiogroup" aria-label="I am a">
+          {['student', 'lecturer'].map((r) => (
+            <button type="button" key={r} role="radio" aria-checked={f.role === r} className={'btn ' + (f.role === r ? 'btn-primary' : 'btn-ghost')} onClick={() => setF({ ...f, role: r })}>
+              {r === 'student' ? 'Student' : 'Lecturer'}
+            </button>
+          ))}
+        </div>
+        {f.role === 'lecturer' && <p className="note">Lecturer accounts are checked by a Swint' administrator before you can collect payments.</p>}
+        <Field label="Full name" value={f.full_name} onChange={(e) => setF({ ...f, full_name: e.target.value })} required />
+        <label className="field"><span>Institution</span>
+          <select className="input" value={f.school_id} onChange={(e) => setF({ ...f, school_id: e.target.value, academic_unit_id: '', department_id: '', programme_id: '', cohort_id: '' })} required>
+            <option value="" disabled>Select your school</option>
+            {(schools || []).map((s) => <option key={s.id} value={s.id}>{s.name} ({s.short_name})</option>)}
+          </select>
+        </label>
+        <label className="field"><span>Faculty or school</span>
+          <select className="input" value={f.academic_unit_id} onChange={(e) => setF({ ...f, academic_unit_id: e.target.value, department_id: '', programme_id: '', cohort_id: '' })} disabled={!f.school_id || units === null || units.length === 0} required>
+            <option value="">{!f.school_id ? 'Choose an institution first' : units === null ? 'Loading faculties and schools...' : units.length ? 'Select your faculty or school' : 'No faculties or schools listed yet'}</option>
+            {(units || []).map((unit) => <option key={unit.id} value={unit.id}>{unit.unit_type === 'faculty' ? 'Faculty' : 'School'} · {unit.name}</option>)}
+          </select>
+        </label>
+        <label className="field"><span>Department</span>
+          <select className="input" value={f.department_id} onChange={(e) => setF({ ...f, department_id: e.target.value, programme_id: '', cohort_id: '' })} disabled={!f.academic_unit_id || departments === null || departments.length === 0} required>
+            <option value="">{!f.academic_unit_id ? 'Choose a faculty or school first' : departments === null ? 'Loading departments...' : departments.length ? 'Select your department' : 'No departments listed yet'}</option>
+            {(departments || []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+          </select>
+        </label>
+        {f.role === 'student' && <>
+          <label className="field"><span>Programme</span>
+            <select className="input" value={f.programme_id} onChange={(e) => setF({ ...f, programme_id: e.target.value, cohort_id: '' })} disabled={!f.department_id || programmes === null || programmes.length === 0} required>
+              <option value="">{!f.department_id ? 'Choose a department first' : programmes === null ? 'Loading programmes...' : programmes.length ? 'Select your programme' : 'No programmes listed yet'}</option>
+              {(programmes || []).map((programme) => <option key={programme.id} value={programme.id}>{programme.name}</option>)}
+            </select>
+          </label>
+          <label className="field"><span>Class / cohort</span>
+            <select className="input" value={f.cohort_id} onChange={(e) => setF({ ...f, cohort_id: e.target.value })} disabled={!f.programme_id || cohorts === null || cohorts.length === 0} required>
+              <option value="">{!f.programme_id ? 'Choose a programme first' : cohorts === null ? 'Loading classes and cohorts...' : cohorts.length ? 'Select your class or cohort' : 'No classes or cohorts listed yet'}</option>
+              {(cohorts || []).map((cohort) => <option key={cohort.id} value={cohort.id}>{cohort.name}</option>)}
+            </select>
+            <small className="note">Choose the class or cohort that should see and pay for its own course collections.</small>
+          </label>
+        </>}
+        {f.school_id && (!units?.length || !departments?.length || (f.role === 'student' && (!programmes?.length || !cohorts?.length))) && (
+          <p className="note">If an entry is missing, ask a Super Admin to add it to the institution directory.</p>
+        )}
+        {err && <p className="error" role="alert">{err}</p>}
+        <button className="btn btn-primary btn-block" disabled={busy}>{busy ? 'Saving...' : 'Continue'}</button>
+      </form>
+    </Shell>
+  );
+}

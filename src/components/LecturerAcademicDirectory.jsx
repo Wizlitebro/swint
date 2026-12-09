@@ -1,0 +1,229 @@
+import { useCallback, useEffect, useState } from 'react';
+import { useAuth } from '../auth.jsx';
+import { sb } from '../supabase';
+
+export default function LecturerAcademicDirectory() {
+  const { profile } = useAuth();
+  const [units, setUnits] = useState([]);
+  const [unitId, setUnitId] = useState('');
+  const [departments, setDepartments] = useState([]);
+  const [departmentId, setDepartmentId] = useState('');
+  const [programmes, setProgrammes] = useState([]);
+  const [programmeId, setProgrammeId] = useState('');
+  const [cohorts, setCohorts] = useState([]);
+  const [unitName, setUnitName] = useState('');
+  const [unitType, setUnitType] = useState('faculty');
+  const [departmentName, setDepartmentName] = useState('');
+  const [programmeName, setProgrammeName] = useState('');
+  const [cohortName, setCohortName] = useState('');
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const loadUnits = useCallback(async () => {
+    const { data, error: loadError } = await sb.from('academic_units')
+      .select('id,name,unit_type,active').eq('school_id', profile.school_id).order('name');
+    if (loadError) { setError(`Could not load faculties and schools: ${loadError.message}`); return; }
+    const rows = data || [];
+    setUnits(rows);
+    setUnitId((current) => rows.some((row) => row.id === current) ? current : rows[0]?.id || '');
+  }, [profile.school_id]);
+
+  const loadDepartments = useCallback(async () => {
+    if (!unitId) { setDepartments([]); setDepartmentId(''); return; }
+    const { data, error: loadError } = await sb.from('departments')
+      .select('id,name,active').eq('academic_unit_id', unitId).order('name');
+    if (loadError) { setError(`Could not load departments: ${loadError.message}`); return; }
+    const rows = data || [];
+    setDepartments(rows);
+    setDepartmentId((current) => rows.some((row) => row.id === current) ? current : rows[0]?.id || '');
+  }, [unitId]);
+
+  const loadProgrammes = useCallback(async () => {
+    if (!departmentId) { setProgrammes([]); setProgrammeId(''); return; }
+    const { data, error: loadError } = await sb.from('academic_programmes')
+      .select('id,name,active').eq('department_id', departmentId).order('name');
+    if (loadError) { setError(`Could not load programmes: ${loadError.message}`); return; }
+    const rows = data || [];
+    setProgrammes(rows);
+    setProgrammeId((current) => rows.some((row) => row.id === current) ? current : rows[0]?.id || '');
+  }, [departmentId]);
+
+  const loadCohorts = useCallback(async () => {
+    if (!programmeId) { setCohorts([]); return; }
+    const { data, error: loadError } = await sb.from('academic_cohorts')
+      .select('id,name,active').eq('programme_id', programmeId).order('name');
+    if (loadError) { setError(`Could not load classes or cohorts: ${loadError.message}`); return; }
+    setCohorts(data || []);
+  }, [programmeId]);
+
+  useEffect(() => { loadUnits(); }, [loadUnits]);
+  useEffect(() => { loadDepartments(); }, [loadDepartments]);
+  useEffect(() => { loadProgrammes(); }, [loadProgrammes]);
+  useEffect(() => { loadCohorts(); }, [loadCohorts]);
+
+  const selectedUnit = units.find((row) => row.id === unitId);
+  const selectedDepartment = departments.find((row) => row.id === departmentId);
+  const selectedProgramme = programmes.find((row) => row.id === programmeId);
+
+  const addEntry = async (event, table, values, clear, success, reload) => {
+    event.preventDefault();
+    setError('');
+    setMessage('');
+    setBusy(true);
+    try {
+      const { error: insertError } = await sb.from(table).insert(values);
+      if (insertError) throw insertError;
+      clear();
+      setMessage(success);
+      await reload();
+    } catch (insertError) {
+      setError(insertError.code === '23505'
+        ? 'That entry already exists under the selected parent.'
+        : `Could not add the entry: ${insertError.message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removeEntry = async (table, row) => {
+    const label = row.name;
+    if (!window.confirm(`Remove "${label}" from the directory? If it is already used, it will be deactivated so existing student and payment records are preserved.`)) return;
+    if (!window.confirm(`Confirm removal of "${label}". This cannot be undone if the entry has no linked records.`)) return;
+    setError('');
+    setMessage('');
+    setBusy(true);
+    try {
+      const { data: result, error: removeError } = await sb.rpc('lecturer_remove_academic_entry', {
+        p_table: table,
+        p_entry: row.id,
+      });
+      if (removeError) throw removeError;
+      setMessage(result === 'deactivated'
+        ? `"${label}" is now inactive. Existing records are preserved.`
+        : `"${label}" was permanently deleted because it was not in use.`);
+      await Promise.all([loadUnits(), loadDepartments(), loadProgrammes(), loadCohorts()]);
+    } catch (removeError) {
+      setError(`Could not remove "${label}": ${removeError.message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const setActive = async (table, row, active, reload) => {
+    setError('');
+    setMessage('');
+    setBusy(true);
+    try {
+      const { error: updateError } = await sb.from(table).update({ active }).eq('id', row.id);
+      if (updateError) throw updateError;
+      setMessage(`"${row.name}" is now ${active ? 'active' : 'inactive'}.`);
+      await reload();
+    } catch (updateError) {
+      setError(`Could not update "${row.name}": ${updateError.message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const entryActions = (table, row, reload) => (
+    <span className="academic-directory-actions">
+      {row.active
+        ? <button className="linkbtn" type="button" disabled={busy} onClick={() => removeEntry(table, row)}>Delete</button>
+        : <button className="linkbtn" type="button" disabled={busy} onClick={() => setActive(table, row, true, reload)}>Reactivate</button>}
+      {!row.active && <span className="note">Inactive</span>}
+    </span>
+  );
+
+  return (
+    <section className="panel">
+      <h2>Institution academic directory</h2>
+      <p className="note">Manage your institution’s faculties or schools, departments, programmes, and classes/cohorts. Changes are shared with students and other lecturers at this institution. Removing an entry takes two confirmations; linked entries are deactivated to preserve records, while unused entries are permanently deleted.</p>
+      {error && <p className="error" role="alert">{error}</p>}
+      {message && <p className="ok" role="status">{message}</p>}
+      <form className="inline-form academic-directory-form" onSubmit={(event) => addEntry(
+        event,
+        'academic_units',
+        { school_id: profile.school_id, unit_type: unitType, name: unitName.trim() },
+        () => setUnitName(''),
+        'Faculty or school added.',
+        loadUnits,
+      )}>
+        <input className="input" placeholder="Faculty or school name" value={unitName} onChange={(event) => setUnitName(event.target.value)} required />
+        <select className="input" aria-label="Unit type" value={unitType} onChange={(event) => setUnitType(event.target.value)}>
+          <option value="faculty">Faculty</option><option value="school">School</option>
+        </select>
+        <button className="btn btn-primary" disabled={busy}>Add unit</button>
+      </form>
+      {!units.length ? <p className="empty">No faculties or schools have been added for this institution.</p> : (
+        <ul className="rows">{units.map((unit) => (
+          <li key={unit.id}>
+            <button className="linkbtn" type="button" onClick={() => { setUnitId(unit.id); setDepartmentId(''); setProgrammeId(''); }}>{unit.name} · {unit.unit_type === 'faculty' ? 'Faculty' : 'School'}</button>
+            {entryActions('academic_units', unit, loadUnits)}
+          </li>
+        ))}</ul>
+      )}
+      {selectedUnit && <>
+        <h3>{selectedUnit.name} departments</h3>
+        <form className="inline-form" onSubmit={(event) => addEntry(
+          event,
+          'departments',
+          { school_id: profile.school_id, academic_unit_id: unitId, name: departmentName.trim() },
+          () => setDepartmentName(''),
+          'Department added.',
+          loadDepartments,
+        )}>
+          <input className="input" placeholder="Department name" value={departmentName} onChange={(event) => setDepartmentName(event.target.value)} required />
+          <button className="btn btn-primary" disabled={busy || !selectedUnit.active}>Add department</button>
+        </form>
+        {!selectedUnit.active && <p className="note">Reactivate this faculty or school before adding departments.</p>}
+        <ul className="rows">{departments.map((department) => (
+          <li key={department.id}>
+            <button className="linkbtn" type="button" onClick={() => { setDepartmentId(department.id); setProgrammeId(''); }}>{department.name}</button>
+            {entryActions('departments', department, loadDepartments)}
+          </li>
+        ))}</ul>
+      </>}
+      {selectedDepartment && <>
+        <h3>{selectedDepartment.name} programmes</h3>
+        <form className="inline-form" onSubmit={(event) => addEntry(
+          event,
+          'academic_programmes',
+          { department_id: departmentId, name: programmeName.trim() },
+          () => setProgrammeName(''),
+          'Programme added.',
+          loadProgrammes,
+        )}>
+          <input className="input" placeholder="Programme name" value={programmeName} onChange={(event) => setProgrammeName(event.target.value)} required />
+          <button className="btn btn-primary" disabled={busy || !selectedDepartment.active || !selectedUnit?.active}>Add programme</button>
+        </form>
+        <ul className="rows">{programmes.map((programme) => (
+          <li key={programme.id}>
+            <button className="linkbtn" type="button" onClick={() => setProgrammeId(programme.id)}>{programme.name}</button>
+            {entryActions('academic_programmes', programme, loadProgrammes)}
+          </li>
+        ))}</ul>
+      </>}
+      {selectedProgramme && <>
+        <h3>{selectedProgramme.name} classes / cohorts</h3>
+        <form className="inline-form" onSubmit={(event) => addEntry(
+          event,
+          'academic_cohorts',
+          { programme_id: programmeId, name: cohortName.trim() },
+          () => setCohortName(''),
+          'Class or cohort added.',
+          loadCohorts,
+        )}>
+          <input className="input" placeholder="Class / cohort, e.g. ND II · 2026/27" value={cohortName} onChange={(event) => setCohortName(event.target.value)} required />
+          <button className="btn btn-primary" disabled={busy || !selectedProgramme.active || !selectedDepartment.active || !selectedUnit?.active}>Add class / cohort</button>
+        </form>
+        <ul className="rows">{cohorts.map((cohort) => (
+          <li key={cohort.id}>
+            <span>{cohort.name}</span>
+            {entryActions('academic_cohorts', cohort, loadCohorts)}
+          </li>
+        ))}</ul>
+      </>}
+    </section>
+  );
+}

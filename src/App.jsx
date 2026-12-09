@@ -1,0 +1,50 @@
+import { Routes, Route, Navigate } from 'react-router-dom';
+import { RequireAuth, useAuth, homeFor } from './auth.jsx';
+import MouseGlow from './components/MouseGlow.jsx';
+import Landing from './pages/Landing.jsx';
+import Onboarding from './pages/Onboarding.jsx';
+import { Student, Lecturer } from './pages/Dashboards.jsx';
+import Legal from './pages/Legal.jsx';
+import Admin from './pages/Admin.jsx';
+import PayReturn from './pages/PayReturn.jsx';
+import Receipt from './pages/Receipt.jsx';
+import VerifyQr from './pages/VerifyQr.jsx';
+import { Signup, Login, VerifyEmail, ForgotPassword } from './pages/Auth.jsx';
+import AcceptCourseRep from './pages/AcceptCourseRep.jsx';
+
+// One entry point for everyone: send each person to their own space.
+function Dashboard() {
+  const { profile } = useAuth();
+  return <Navigate to={homeFor(profile?.role)} replace />;
+}
+const Guard = ({ roles, children }) => <RequireAuth roles={roles}>{children}</RequireAuth>;
+
+export default function App() {
+  const { user, needsOnboarding, ready, themeError } = useAuth();
+  return (
+    <>
+      <MouseGlow />
+      {themeError && <p className="theme-load-warning" role="status">{themeError}</p>}
+      <Routes>
+        <Route path="/" element={<Landing />} />
+        <Route path="/privacy" element={<Legal page="privacy" />} />
+        <Route path="/terms" element={<Legal page="terms" />} />
+        <Route path="/refunds" element={<Legal page="refunds" />} />
+        <Route path="/help" element={<Legal page="help" />} />
+        <Route path="/signup" element={<Signup />} />
+        <Route path="/login" element={<Login />} />
+        <Route path="/verify-email" element={<VerifyEmail />} />
+        <Route path="/accept-course-rep" element={<Guard><AcceptCourseRep /></Guard>} />
+        <Route path="/forgot-password" element={<ForgotPassword />} />
+        <Route path="/onboarding" element={ready && user && !needsOnboarding ? <Navigate to="/dashboard" replace /> : <Onboarding />} />
+        <Route path="/dashboard" element={<Guard><Dashboard /></Guard>} />
+        <Route path="/verify" element={<VerifyQr />} />
+        <Route path="/pay/return" element={<Guard roles={['student']}><PayReturn /></Guard>} />
+        <Route path="/receipt/:id" element={<Guard roles={['student']}><Receipt /></Guard>} />
+        <Route path="/student" element={<Guard roles={['student']}><Student /></Guard>} />
+        <Route path="/lecturer" element={<Guard roles={['lecturer']}><Lecturer /></Guard>} />
+        <Route path="/admin" element={<Guard roles={['super_admin']}><Admin /></Guard>} />
+      </Routes>
+    </>
+  );
+}

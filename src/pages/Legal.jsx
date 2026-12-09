@@ -1,0 +1,75 @@
+import { Link } from 'react-router-dom';
+import Logo from '../components/Logo.jsx';
+import Footer from '../components/Footer.jsx';
+import { useSiteSettings } from '../siteSettings.jsx';
+
+// DRAFT TEXT. Have a Nigerian lawyer review these before you launch.
+const Mail = () => {
+  const { settings } = useSiteSettings();
+  return settings.supportEmail
+    ? <a href={`mailto:${settings.supportEmail}`}>{settings.supportEmail}</a>
+    : <span>Contact details are not available right now. Please use the help centre.</span>;
+};
+const PAGES = {
+  privacy: { title: 'Privacy policy', body: (<>
+    <p>Swint' lets students pay lecturers and course reps for course items. This page explains what we collect and why. We aim to handle personal data in line with the Nigeria Data Protection Act 2023.</p>
+    <h2>What we collect</h2>
+    <p>Your name, email address, school, department, level and role. For payments: the item, amount, time, the payment method and a reference from the payment provider. If you collect money, the name and last four digits of your bank account.</p>
+    <h2>What we do not collect</h2>
+    <p>We never see or store your card number or PIN. Cards and bank details are handled by Paystack and OPay.</p>
+    <h2>How we use it</h2>
+    <p>To run your account, confirm payments, issue receipts, prevent fraud and double payments, and show school administrators counts such as how many students paid for a course. Those counts do not include names.</p>
+    <h2>Who sees it</h2>
+    <p>The person you pay sees your name, the item and the amount. Our administrators can see payment records. Our service providers (Firebase, Supabase, Resend, Paystack and OPay) process data for us, including sending course-rep invitations to the email address you provide. We do not sell your data.</p>
+    <h2>Your rights</h2>
+    <p>You can ask to see, correct or delete your data by writing to <Mail />. We may have to keep payment records for as long as the law requires.</p>
+  </>) },
+  terms: { title: 'Terms of use', body: (<>
+    <p>By using Swint' you agree to these terms.</p>
+    <h2>Accounts</h2>
+    <p>Give true information and keep your login private. Lecturer accounts are checked before they can collect money. You are responsible for what happens on your account.</p>
+    <h2>Payments</h2>
+    <p>Swint' connects you with Paystack and OPay. A payment counts as paid only when the payment provider confirms it. A Swint' fee may apply and is shown before you pay. The money is for the person collecting it, not for Swint'.</p>
+    <h2>Collecting money</h2>
+    <p>Only collect money for real items and describe them honestly. Lecturers and course reps are responsible for delivering what they collect for. We may suspend accounts used for fraud or misleading collections.</p>
+    <h2>Our responsibility</h2>
+    <p>We work to keep Swint' available and accurate, but we cannot promise it will always be free of errors or downtime. Disputes about an item are between the payer and the collector, and we will help where we can.</p>
+    <h2>Contact</h2>
+    <p><Mail /></p>
+  </>) },
+  refunds: { title: 'Refund policy', body: (<>
+    <p>Most payments on Swint' go to a lecturer or course rep, so refunds for an item are decided by the person you paid.</p>
+    <h2>If you paid twice for the same item</h2>
+    <p>Our system blocks double payments. If one gets through anyway, write to <Mail /> with both transaction IDs and we will refund the extra payment.</p>
+    <h2>If you paid and the receipt did not appear</h2>
+    <p>Wait a few minutes, then use "Check again" on the payment page. If it still fails and money left your account, write to us with your bank alert and we will investigate with the payment provider.</p>
+    <h2>If you want your money back for an item</h2>
+    <p>Ask the lecturer or course rep you paid first. Give them your transaction ID. If you cannot resolve it, write to <Mail /> and we will help.</p>
+    <h2>The Swint' fee</h2>
+    <p>The Swint' fee is refunded together with a payment that we refund. Gateway charges may not be refundable by the payment provider.</p>
+  </>) },
+  help: { title: 'Help centre', body: (<>
+    {[
+      ['Why does my payment say "Confirming with the bank"?', 'We only show Paid after the payment provider confirms the money. This normally takes seconds. If it takes over a minute, tap Check again.'],
+      ['I paid but I have no receipt.', 'Wait a few minutes and check Receipts on your dashboard. If it is still missing, write to us with your bank alert.'],
+      ['What is the QR code on my receipt?', 'It proves your payment to the person you paid. It changes every 30 seconds, so a screenshot will not work.'],
+      ['How do I see items to pay?', 'Open My courses and join the courses you take. Items for those courses then appear under To pay.'],
+      ['How do I become a lecturer on Swint\'?', 'Choose Lecturer when you set up your account. An administrator will check and approve you.'],
+      ['How do I become a course rep?', 'Your lecturer sends an invitation to your existing verified student email. Open it while signed in to that account and accept. You keep your student account.'],
+      ['Can I change my institution or department?', 'Students can update their institution or department up to three times. Institution changes are not available while you are an active course rep. Your payment history and receipts remain on your account.'],
+      ['Where does my money go?', 'Paystack payments go straight to the collector\'s bank account. OPay payments reach Swint\' first and are then paid out to the collector.'],
+    ].map(([q, a]) => <details key={q} className="faq"><summary>{q}</summary><p>{a}</p></details>)}
+    <p style={{ marginTop: '1.5rem' }}>Still stuck? Write to <Mail />.</p>
+  </>) },
+};
+
+export default function Legal({ page }) {
+  const p = PAGES[page];
+  return (
+    <>
+      <header className="wrap nav"><Logo /><Link to="/" className="btn btn-ghost btn-sm">Back to home</Link></header>
+      <main className="wrap legal"><h1>{p.title}</h1>{p.body}</main>
+      <Footer />
+    </>
+  );
+}

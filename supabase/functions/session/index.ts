@@ -1,0 +1,77 @@
+// Verifies a Firebase ID token, creates/loads the profile, and returns a short-lived Supabase JWT.
+import { createClient } from 'npm:@supabase/supabase-js@2';
+import { createRemoteJWKSet, jwtVerify, SignJWT } from 'npm:jose@5';
+
+const cors = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, apikey, content-type, x-client-info',
+};
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } });
+
+const projectId = Deno.env.get('FIREBASE_PROJECT_ID')!;
+const jwks = createRemoteJWKSet(new URL('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'));
+const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
+  try {
+    const idToken = (req.headers.get('authorization') ?? '').replace(/^Bearer /i, '');
+    const { payload } = await jwtVerify(idToken, jwks, { issuer: `https://securetoken.google.com/${projectId}`, audience: projectId });
+    const uid = payload.sub as string;
+    const email = String(payload.email ?? '').toLowerCase();
+    // An unverified email must never reach a profile, or anyone could claim the admin address.
+    if (!email || payload.email_verified !== true) return json({ error: 'Verify your email first.' }, 403);
+
+    const body = await req.json().catch(() => ({}));
+    const isSuper = email === (Deno.env.get('SUPER_ADMIN_EMAIL') ?? '').toLowerCase();
+    let { data: profile } = await db.from('profiles').select('*').eq('id', uid).maybeSingle();
+
+    if (!profile && isSuper) {
+      ({ data: profile } = await db.from('profiles').insert({ id: uid, email, full_name: String(payload.name ?? 'Super Admin'), role: 'super_admin', approved: true }).select().single());
+    } else if (!profile && body.onboard) {
+      const { role, school_id, academic_unit_id, department_id, programme_id, cohort_id, full_name } = body.onboard;
+      if (!['student', 'lecturer'].includes(role)) return json({ error: 'Choose student or lecturer.' }, 400);
+      const { data: school } = await db.from('schools').select('id').eq('id', school_id).eq('active', true).maybeSingle();
+      if (!school || !String(full_name ?? '').trim()) return json({ error: 'Enter your name and choose your school.' }, 400);
+      const { data: unit } = await db.from('academic_units').select('id')
+        .eq('id', academic_unit_id).eq('school_id', school_id).eq('active', true).maybeSingle();
+      if (!unit) return json({ error: 'Choose a faculty or school at your selected institution.' }, 400);
+      const { data: department } = await db.from('departments').select('id')
+        .eq('id', department_id).eq('school_id', school_id).eq('academic_unit_id', academic_unit_id).eq('active', true).maybeSingle();
+      if (!department) return json({ error: 'Choose a department under your selected faculty or school.' }, 400);
+      let selectedProgrammeId: string | null = null;
+      let selectedCohortId: string | null = null;
+      if (role === 'student') {
+        const { data: selectedProgramme } = await db.from('academic_programmes').select('id')
+          .eq('id', programme_id).eq('department_id', department_id).eq('active', true).maybeSingle();
+        if (!selectedProgramme) return json({ error: 'Choose a programme in your selected department.' }, 400);
+        const { data: selectedCohort } = await db.from('academic_cohorts').select('id')
+          .eq('id', cohort_id).eq('programme_id', programme_id).eq('active', true).maybeSingle();
+        if (!selectedCohort) return json({ error: 'Choose a class or cohort in your selected programme.' }, 400);
+        selectedProgrammeId = selectedProgramme.id;
+        selectedCohortId = selectedCohort.id;
+      }
+      // Lecturers can collect money, so they wait for Super Admin approval. Students are approved at once.
+      ({ data: profile } = await db.from('profiles').insert({
+        id: uid, email, full_name: String(full_name).trim(), role, school_id,
+        academic_unit_id: unit.id, department_id: department.id,
+        programme_id: selectedProgrammeId, cohort_id: selectedCohortId,
+        approved: role === 'student',
+      }).select().single());
+    } else if (profile && isSuper && profile.role !== 'super_admin') {
+      ({ data: profile } = await db.from('profiles').update({ role: 'super_admin', approved: true }).eq('id', uid).select().single());
+    }
+
+    if (profile?.disabled_at) return json({ error: 'This account has been disabled. Contact Swint support for help.' }, 403);
+
+    const token = await new SignJWT({ role: 'authenticated', email })
+      .setProtectedHeader({ alg: 'HS256' }).setSubject(uid).setAudience('authenticated')
+      .setIssuedAt().setExpirationTime('1h')
+      .sign(new TextEncoder().encode(Deno.env.get('SB_JWT_SECRET')!));
+    return json({ token, profile: profile ?? null });
+  } catch (e) {
+    console.error(e);
+    return json({ error: 'Could not start your session. Log in again.' }, 401);
+  }
+});

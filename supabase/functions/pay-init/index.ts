@@ -1,0 +1,142 @@
+import { db, env, handler, HttpError, json, requireUser } from '../_shared/util.ts';
+import { opayInit, paystackInit, settle } from '../_shared/providers.ts';
+
+Deno.serve(handler(async (req) => {
+  const me = await requireUser(req);
+  const { item_id, provider } = await req.json();
+  if (me.role !== 'student') throw new HttpError(403, 'Only students can make payments.');
+  if (!['paystack', 'opay'].includes(provider)) throw new HttpError(400, 'Choose a payment method.');
+
+  if (provider === 'opay') {
+    const { data: methods, error: settingsError } = await db.from('platform_settings')
+      .select('value').eq('key', 'payments').maybeSingle();
+    if (settingsError) throw settingsError;
+    if (methods?.value?.opay_enabled !== true) {
+      throw new HttpError(409, 'OPay payments are currently turned off. Choose Paystack instead.');
+    }
+  }
+
+  const { data: item } = await db.from('items').select('*').eq('id', item_id).maybeSingle();
+  if (!item || item.school_id !== me.school_id) throw new HttpError(404, 'We could not find this item.');
+  if (item.archived_at) throw new HttpError(409, 'This item has been archived.');
+  if (item.status !== 'open') throw new HttpError(409, 'This item is closed.');
+  if (item.deadline && new Date(item.deadline) < new Date()) throw new HttpError(409, 'The deadline for this item has passed.');
+  if (!item.providers.includes(provider)) throw new HttpError(400, 'This item does not accept that payment method.');
+
+  if (item.course_id) {
+    if (!item.programme_id || !item.cohort_id
+      || item.programme_id !== me.programme_id || item.cohort_id !== me.cohort_id) {
+      throw new HttpError(403, 'This payment is for a different programme or class/cohort.');
+    }
+    const { data: enr } = await db.from('enrollments').select('student_id')
+      .eq('course_id', item.course_id).eq('student_id', me.id).maybeSingle();
+    if (!enr) throw new HttpError(403, 'Join this course first, then you can pay.');
+  }
+  if (item.created_by === me.id || item.payee_id === me.id) {
+    throw new HttpError(400, 'You cannot pay for your own item.');
+  }
+
+  // Check existing payments for this item + student
+  const { data: existing } = await db.from('payments')
+    .select('*')
+    .eq('item_id', item.id)
+    .eq('payer_id', me.id)
+    .in('status', ['success', 'initiated', 'pending'])
+    .order('created_at', { ascending: false });
+
+  if (existing?.some((p) => p.status === 'success')) {
+    throw new HttpError(409, 'You have already paid for this item.');
+  }
+
+  // Settle any open attempts first; mark non-successful open attempts as failed so we issue a fresh link
+  for (const open of existing ?? []) {
+    const settledStatus = await settle(open);
+    if (settledStatus === 'success') {
+      throw new HttpError(409, 'You have already paid for this item.');
+    }
+    const { error: closeError } = await db.from('payments')
+      .update({ status: 'failed' })
+      .eq('id', open.id)
+      .in('status', ['initiated', 'pending']);
+    if (closeError) throw closeError;
+  }
+
+  const { data: setting } = await db.from('platform_settings').select('value').eq('key', 'fee').single();
+  const fee = setting!.value;
+  const feeKobo = fee.enabled ? Math.round((item.amount_kobo * fee.percent_bps) / 10000) : 0;
+  const total = item.amount_kobo + (fee.bearer === 'payee' ? 0 : feeKobo);
+
+  let subaccount = '';
+  if (provider === 'paystack') {
+    const { data: payout } = await db.from('payout_accounts')
+      .select('paystack_subaccount_code')
+      .eq('profile_id', item.payee_id)
+      .maybeSingle();
+    if (!payout) {
+      throw new HttpError(409, 'The person collecting this money has not added a payout account yet. Ask them to add one.');
+    }
+    subaccount = payout.paystack_subaccount_code;
+  }
+
+  const id = crypto.randomUUID();
+  const ref = 'swt_' + id.replaceAll('-', '');
+  const { error } = await db.from('payments').insert({
+    id,
+    item_id: item.id,
+    payer_id: me.id,
+    payee_id: item.payee_id,
+    school_id: item.school_id,
+    course_id: item.course_id,
+    amount_kobo: item.amount_kobo,
+    fee_kobo: feeKobo,
+    total_kobo: total,
+    provider,
+    provider_ref: ref,
+    status: 'initiated',
+    payer_name: me.full_name,
+    settlement: provider === 'paystack' ? 'split' : 'held',
+  });
+  if (error) {
+    if (error.code === '23505') {
+      throw new HttpError(409, 'A payment for this item is already in progress. Wait a moment and try again.');
+    }
+    throw error;
+  }
+
+  const returnUrl = `${env('APP_URL')}/pay/return?ref=${ref}`;
+  let url: string;
+  try {
+    url = provider === 'paystack'
+      ? await paystackInit({
+          email: me.email,
+          amount: total,
+          currency: 'NGN',
+          reference: ref,
+          callback_url: returnUrl,
+          subaccount,
+          bearer: 'subaccount',
+          ...(feeKobo > 0 ? { transaction_charge: feeKobo } : {}),
+          metadata: { payment_id: id, item_id: item.id },
+        })
+      : await opayInit({
+          country: 'NG',
+          reference: ref,
+          amount: { total, currency: 'NGN' },
+          returnUrl,
+          cancelUrl: `${env('APP_URL')}/student`,
+          callbackUrl: `${env('SUPABASE_URL')}/functions/v1/opay-webhook`,
+          userClientIP: (req.headers.get('x-forwarded-for') ?? '').split(',')[0].trim() || '127.0.0.1',
+          expireAt: 30,
+          product: {
+            name: String(item.title).slice(0, 100),
+            description: `Payment to ${item.payee_name ?? 'collector'}`,
+          },
+        });
+  } catch (e) {
+    await db.from('payments').update({ status: 'failed' }).eq('id', id);
+    throw e;
+  }
+
+  await db.from('payments').update({ checkout_url: url, status: 'pending' }).eq('id', id);
+  return json({ url });
+}));

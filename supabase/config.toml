@@ -1,0 +1,22 @@
+[functions.session]
+verify_jwt = false
+[functions.pay-init]
+verify_jwt = false
+[functions.pay-status]
+verify_jwt = false
+[functions.paystack-webhook]
+verify_jwt = false
+[functions.opay-webhook]
+verify_jwt = false
+[functions.qr-token]
+verify_jwt = false
+[functions.verify-qr]
+verify_jwt = false
+[functions.payout]
+verify_jwt = false
+[functions.invite-course-rep]
+verify_jwt = false
+[functions.accept-course-rep]
+verify_jwt = false
+[functions.admin-delete-account]
+verify_jwt = false

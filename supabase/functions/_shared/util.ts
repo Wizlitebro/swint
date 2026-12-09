@@ -1,0 +1,95 @@
+import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2';
+import { jwtVerify } from 'npm:jose@5';
+
+export const cors = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, apikey, content-type, x-client-info',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+};
+
+export const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { ...cors, 'Content-Type': 'application/json' },
+  });
+
+export class HttpError extends Error {
+  constructor(public status: number, msg: string) {
+    super(msg);
+  }
+}
+
+export const env = (k: string) => Deno.env.get(k) ?? '';
+
+let _db: SupabaseClient | null = null;
+export const getDb = () => {
+  if (!_db) {
+    const url = env('SUPABASE_URL');
+    const key = env('SUPABASE_SERVICE_ROLE_KEY');
+    if (!url || !key) {
+      throw new HttpError(500, 'Server database configuration is missing.');
+    }
+    _db = createClient(url, key);
+  }
+  return _db;
+};
+
+// Keep backwards compatibility if anything imports `db` directly
+export const db = new Proxy({} as SupabaseClient, {
+  get(_target, prop, receiver) {
+    const client = getDb();
+    const val = Reflect.get(client, prop, receiver);
+    return typeof val === 'function' ? val.bind(client) : val;
+  },
+});
+
+export const secretKey = () => new TextEncoder().encode(env('SB_JWT_SECRET'));
+
+// Wraps a function: CORS, JSON errors, no stack traces to the browser.
+export const handler = (fn: (req: Request) => Promise<Response>) => async (req: Request) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
+  try {
+    return await fn(req);
+  } catch (e) {
+    if (e instanceof HttpError) return json({ error: e.message }, e.status);
+    console.error(e);
+    return json({ error: 'Something went wrong. Try again.' }, 500);
+  }
+};
+
+// The caller must hold the token our "session" function signed. Returns their profile.
+export async function requireUser(req: Request) {
+  const authHeader = req.headers.get('authorization') ?? '';
+  const token = authHeader.replace(/^Bearer /i, '').trim();
+  if (!token) throw new HttpError(401, 'Log in again.');
+
+  const jwtSecret = env('SB_JWT_SECRET');
+  if (!jwtSecret) throw new HttpError(500, 'Session signing secret is not configured.');
+
+  let sub: string;
+  try {
+    sub = (await jwtVerify(token, new TextEncoder().encode(jwtSecret), { audience: 'authenticated' }))
+      .payload.sub as string;
+  } catch {
+    throw new HttpError(401, 'Log in again.');
+  }
+
+  const client = getDb();
+  const { data } = await client.from('profiles').select('*').eq('id', sub).maybeSingle();
+  if (!data) throw new HttpError(401, 'Log in again.');
+  if (data.disabled_at) throw new HttpError(403, 'This account has been disabled. Contact Swint support for help.');
+  return data;
+}
+
+export async function hmacHex(secret: string, data: string, hash = 'SHA-512') {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash }, false, ['sign']);
+  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(data));
+  return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export function safeEqual(a: string, b: string) {
+  if (a.length !== b.length) return false;
+  let r = 0;
+  for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return r === 0;
+}
