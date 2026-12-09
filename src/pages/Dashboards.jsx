@@ -10,6 +10,8 @@ import PaymentList from '../components/PaymentList.jsx';
 import Received from '../components/Received.jsx';
 import StudentAccount from '../components/StudentAccount.jsx';
 import LecturerAcademicDirectory from '../components/LecturerAcademicDirectory.jsx';
+import LecturerVerify from '../components/LecturerVerify.jsx';
+import SupportInbox from '../components/SupportInbox.jsx';
 
 function CoursesTab() {
   const { profile } = useAuth();
@@ -59,14 +61,14 @@ export function Student() {
   return (
     <DashShell title={`Hello, ${profile.full_name.split(' ')[0]}`} sub="Pay what you owe and keep your receipts in one place.">
       {repCourses.length > 0 && <div className="panel"><h3>Course rep</h3><p>You are the course rep for {repCourses.map((c) => c.code).join(', ')}. Your lecturer can choose you to receive a collection.</p></div>}
-      <Tabs tabs={['To pay', 'Receipts', 'My courses', 'Account']} value={tab} onChange={setTab} />
+      <Tabs tabs={['To pay', 'Receipts', 'My courses', 'Support', 'Account']} value={tab} onChange={setTab} />
       {tab === 'To pay' ? (
         <>
           {paying && <PayPanel item={paying} onClose={() => setPaying(null)} />}
           {toPay === null ? <p>Loading...</p> : <ItemList items={toPay} paidIds={paidIds} onPay={setPaying} empty="Nothing to pay right now. Join your courses under My courses to see items published by your lecturers." />}
         </>) : tab === 'Receipts' ? (
         <PaymentList rows={paid} mode="paid" empty="No receipts yet. Once you pay for an item, your receipt and QR code appear here." />
-        ) : tab === 'My courses' ? <CoursesTab /> : <StudentAccount />}
+        ) : tab === 'My courses' ? <CoursesTab /> : tab === 'Support' ? <SupportInbox /> : <StudentAccount />}
     </DashShell>
   );
 }
@@ -367,8 +369,8 @@ export function Lecturer() {
   const close = async (id) => { await sb.from('items').update({ status: 'closed' }).eq('id', id); load(); };
   return (
     <DashShell title="Lecturer space" sub="Add courses, appoint a course rep for each, and publish what students pay for.">
-      <Tabs tabs={['Items', 'Courses', 'Course reps', 'Academic directory', 'Payments', 'Account']} value={tab} onChange={setTab} />
-      {tab === 'Academic directory' ? <LecturerAcademicDirectory /> : tab === 'Account' ? <LecturerAccount /> : courses === null ? <p>Loading...</p> : tab === 'Payments' ? <Received /> : tab === 'Courses' ? (
+      <Tabs tabs={['Items', 'Courses', 'Course reps', 'Academic directory', 'Payments', 'Verify / Scan', 'Support', 'Account']} value={tab} onChange={setTab} />
+      {tab === 'Academic directory' ? <LecturerAcademicDirectory /> : tab === 'Account' ? <LecturerAccount /> : tab === 'Verify / Scan' ? <LecturerVerify /> : tab === 'Support' ? <SupportInbox /> : courses === null ? <p>Loading...</p> : tab === 'Payments' ? <Received /> : tab === 'Courses' ? (
         <>
           {programmes?.length === 0 && <p className="note">No programmes are listed under your department yet. Ask a Super Admin to add programmes and class/cohort entries in Academic directory.</p>}
           <form onSubmit={addCourse} className="inline-form">

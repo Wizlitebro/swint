@@ -73,7 +73,7 @@ export default function ItemForm({ courses = [], reps = {}, courseRequired, onCr
       <label className="field"><span>Pay before</span><input className="input deadline" type="datetime-local" value={f.deadline} onChange={set('deadline')} /></label>
       {courses.length > 0 && (
         <label className="field"><span>Course{courseRequired ? '' : ' (optional)'}</span>
-          <select className="input" value={f.course_id} onChange={(e) => setF({ ...f, course_id: e.target.value, payee: 'me' })} required={courseRequired}>
+          <select className="input" title={courses.find((c) => c.id === f.course_id)?.title || 'Select course'} value={f.course_id} onChange={(e) => setF({ ...f, course_id: e.target.value, payee: 'me' })} required={courseRequired}>
             {!courseRequired && <option value="">Not for a course</option>}
             {courses.map((c) => <option key={c.id} value={c.id}>{c.code}: {c.title} · {c.programme?.name} · {c.cohort?.name}</option>)}
           </select></label>)}

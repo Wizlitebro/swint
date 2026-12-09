@@ -6,6 +6,7 @@ import { THEMES, useSiteSettings } from '../siteSettings.jsx';
 import FilePicker from '../components/FilePicker.jsx';
 import InstitutionThemePicker from '../components/InstitutionThemePicker.jsx';
 import { DEFAULT_THEME_ID, themeConfig } from '../lib/themes.ts';
+import SupportInbox from '../components/SupportInbox.jsx';
 
 const rpc = async (name, args) => { const { data, error } = await sb.rpc(name, args); if (error) throw error; return data; };
 const when = (t) => (t ? new Date(t).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' }) : '');
@@ -1088,6 +1089,7 @@ export default function Admin() {
     Lecturers,
     People: UserManagement,
     'Archived items': ArchivedItems,
+    Support: () => <SupportInbox adminMode />,
     'Site settings': SiteSettings,
   };
   const tabs = Object.keys(views);
