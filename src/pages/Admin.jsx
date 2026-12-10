@@ -1092,7 +1092,14 @@ export default function Admin() {
     Support: () => <SupportInbox adminMode />,
     'Site settings': SiteSettings,
   };
-  const tabs = Object.keys(views);
+  const navGroups = [
+    { label: 'Overview', items: ['Overview'] },
+    { label: 'Campus', items: ['Schools', 'Academic directory', 'Classes'] },
+    { label: 'Payments', items: ['Payments', 'Fees', 'Payment methods'] },
+    { label: 'People', items: ['Lecturers', 'People'] },
+    { label: 'Operations', items: ['Archived items', 'Support'] },
+    { label: 'Experience', items: ['Site settings'] },
+  ];
   const View = views[tab];
   const changePosition = (next) => {
     setPosition(next);
@@ -1112,7 +1119,14 @@ export default function Admin() {
             ))}
           </div>
           <div className="admin-nav-buttons">
-            {tabs.map((name) => <button key={name} type="button" className="admin-nav-button" aria-current={tab === name ? 'page' : undefined} onClick={() => setTab(name)}>{name}</button>)}
+            {navGroups.map(({ label, items }) => (
+              <section className="admin-nav-group" key={label} aria-label={label}>
+                <span className="admin-nav-group-label">{label}</span>
+                {items.map((name) => (
+                  <button key={name} type="button" className="admin-nav-button" aria-current={tab === name ? 'page' : undefined} onClick={() => setTab(name)}>{name}</button>
+                ))}
+              </section>
+            ))}
           </div>
         </nav>
         <div className="admin-content"><View /></div>

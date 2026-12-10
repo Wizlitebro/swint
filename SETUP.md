@@ -10,6 +10,17 @@
 4. Deploy: supabase functions deploy session --no-verify-jwt
 5. Sign up with the Super Admin email (verify it). You land in /admin automatically.
 
+## Firebase Hosting deployment
+
+The GitHub workflow in `.github/workflows/deploy-functions.yml` deploys Supabase Edge Functions only. To publish the React app to Firebase Hosting, build it and deploy the Hosting target:
+
+```sh
+npm run build
+npx firebase-tools deploy --only hosting --project YOUR_FIREBASE_PROJECT_ID
+```
+
+`firebase.json` serves the generated `dist` directory and rewrites app routes to `index.html`.
+
 # Step 4: payments
 
 1. Run `supabase/migrations/003_payments.sql`.
@@ -17,7 +28,8 @@
    PAYSTACK_SECRET_KEY     (Paystack dashboard > Settings > API keys. Use the TEST key first)
    OPAY_MERCHANT_ID, OPAY_PUBLIC_KEY, OPAY_SECRET_KEY   (OPay merchant dashboard, sandbox first)
    OPAY_BASE_URL           (https://testapi.opaycheckout.com for sandbox; https://liveapi.opaycheckout.com for live)
-   APP_URL                 (http://localhost:5173 while testing, or the actual Vite port; your real site address later)
+   APP_URL                 (http://localhost:5173 while testing; https://swint-2027.web.app in production)
+   In production, set this to `https://swint-2027.web.app` without a route or trailing slash. `pay-init` appends `/pay/return` and `/student` to this value. A localhost value here sends students back to localhost after checkout.
 3. Deploy every function:
    supabase functions deploy pay-init pay-status paystack-webhook opay-webhook qr-token verify-qr payout --no-verify-jwt
 4. Paystack dashboard > Settings > API Keys & Webhooks > Webhook URL:
@@ -137,7 +149,8 @@ The payment flow is already implemented. The browser asks the `pay-init` Edge Fu
 
 1. Create Paystack and OPay merchant accounts and use their test/sandbox credentials first.
 2. Put `PAYSTACK_SECRET_KEY`, `OPAY_MERCHANT_ID`, `OPAY_PUBLIC_KEY`, `OPAY_SECRET_KEY`, `OPAY_BASE_URL`, and `APP_URL` in Supabase Edge Function secrets (or a local, untracked `supabase/secrets.env`). The Paystack webhook signature is checked with `PAYSTACK_SECRET_KEY`; there is no separate `PAYSTACK_WEBHOOK_SECRET`. Keep secrets out of `.env`, frontend code, and any `VITE_` variable. The browser only needs the Supabase URL and public anon key.
-3. For OPay testing, use `https://testapi.opaycheckout.com`; use `https://liveapi.opaycheckout.com` only after going live. Set `APP_URL` to the exact local app origin while testing (for example `http://localhost:5173`) and to the public site URL in production.
+3. For OPay testing, use `https://testapi.opaycheckout.com`; use `https://liveapi.opaycheckout.com` only after going live. Set `APP_URL` to the exact local app origin while testing (for example `http://localhost:5173`) and to the public site URL in production:
+   `supabase secrets set APP_URL=https://swint-2027.web.app --remote=nuukknqtpugtknqyygbp`
 4. Upload the secrets to the intended project with `supabase secrets set --env-file supabase/secrets.env --project-ref YOUR_PROJECT_REF`.
 5. Deploy the payment functions from Step 4 and point Paystack's webhook URL to `https://YOUR_PROJECT_REF.supabase.co/functions/v1/paystack-webhook`. OPay receives its callback URL in the payment request.
 6. Make a small test payment and confirm it appears as successful only after the provider confirms it. OPay collections are held for the Super Admin to mark as paid out to the collector.

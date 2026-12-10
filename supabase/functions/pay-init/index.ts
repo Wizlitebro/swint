@@ -7,6 +7,17 @@ Deno.serve(handler(async (req) => {
   if (me.role !== 'student') throw new HttpError(403, 'Only students can make payments.');
   if (!['paystack', 'opay'].includes(provider)) throw new HttpError(400, 'Choose a payment method.');
 
+  let configuredUrl: URL;
+  try {
+    configuredUrl = new URL(env('APP_URL').replace(/\/+$/, ''));
+  } catch {
+    throw new HttpError(503, 'Payments are not configured correctly. Set APP_URL to the app origin, without a path, and try again.');
+  }
+  if (!['http:', 'https:'].includes(configuredUrl.protocol) || configuredUrl.pathname !== '/') {
+    throw new HttpError(503, 'Payments are not configured correctly. Set APP_URL to the app origin, without a path, and try again.');
+  }
+  const appUrl = configuredUrl.origin;
+
   if (provider === 'opay') {
     const { data: methods, error: settingsError } = await db.from('platform_settings')
       .select('value').eq('key', 'payments').maybeSingle();
@@ -103,7 +114,7 @@ Deno.serve(handler(async (req) => {
     throw error;
   }
 
-  const returnUrl = `${env('APP_URL')}/pay/return?ref=${ref}`;
+  const returnUrl = `${appUrl}/pay/return?ref=${ref}`;
   let url: string;
   try {
     url = provider === 'paystack'
@@ -123,7 +134,7 @@ Deno.serve(handler(async (req) => {
           reference: ref,
           amount: { total, currency: 'NGN' },
           returnUrl,
-          cancelUrl: `${env('APP_URL')}/student`,
+          cancelUrl: `${appUrl}/student`,
           callbackUrl: `${env('SUPABASE_URL')}/functions/v1/opay-webhook`,
           userClientIP: (req.headers.get('x-forwarded-for') ?? '').split(',')[0].trim() || '127.0.0.1',
           expireAt: 30,

@@ -4,6 +4,7 @@ import Logo from '../components/Logo.jsx';
 import Footer from '../components/Footer.jsx';
 import { sb } from '../supabase';
 import { useSiteSettings } from '../siteSettings.jsx';
+import { useAuth } from '../auth.jsx';
 
 const steps = [
   ['Pick the item', 'Your lecturer publishes what is due, the price and the deadline, so you know exactly what you are paying for.'],
@@ -57,6 +58,11 @@ function TickerRow({ names, reverse = false }) {
 
 export default function Landing() {
   const { settings } = useSiteSettings();
+  const { user, profile, ready, needsOnboarding } = useAuth();
+  const accountPath = user
+    ? !user.emailVerified ? '/verify-email' : needsOnboarding ? '/onboarding' : '/dashboard'
+    : '';
+  const accountLabel = profile?.role === 'super_admin' ? 'Admin portal' : 'My account';
   const [testimonials, setTestimonials] = useState([]);
   const [testimonialsError, setTestimonialsError] = useState('');
   useEffect(() => {
@@ -93,8 +99,14 @@ export default function Landing() {
         <nav className="nav-links" aria-label="Main navigation">
           <a href="#how">How it works</a>
           <a href="#spaces">Who it is for</a>
-          <Link to="/login" className="btn btn-ghost btn-sm">Log in</Link>
-          <Link to="/signup" className="btn btn-primary btn-sm">Sign up</Link>
+          {ready && user ? (
+            <Link to={accountPath} className="btn btn-primary btn-sm">{accountLabel}</Link>
+          ) : (
+            <>
+              <Link to="/login" className="btn btn-ghost btn-sm">Log in</Link>
+              <Link to="/signup" className="btn btn-primary btn-sm">Sign up</Link>
+            </>
+          )}
         </nav>
       </header>
 
@@ -104,8 +116,14 @@ export default function Landing() {
             <h1>{settings.heroTitle}</h1>
             <p className="lead">{settings.heroLead}</p>
             <div className="cta">
-              <Link to="/signup" className="btn btn-primary">Create an account</Link>
-              <Link to="/login" className="btn btn-ghost">Log in</Link>
+              {ready && user ? (
+                <Link to={accountPath} className="btn btn-primary">{accountLabel}</Link>
+              ) : (
+                <>
+                  <Link to="/signup" className="btn btn-primary">Create an account</Link>
+                  <Link to="/login" className="btn btn-ghost">Log in</Link>
+                </>
+              )}
             </div>
           </div>
           <div className="hero-art">

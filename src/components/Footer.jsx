@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import Logo from './Logo.jsx';
 import { useSiteSettings } from '../siteSettings.jsx';
+import { useAuth } from '../auth.jsx';
 
 const I = { width: 20, height: 20, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round' };
 const socialIcons = [
@@ -21,10 +22,15 @@ function safeSocialUrl(value) {
 
 export default function Footer() {
   const { settings } = useSiteSettings();
+  const { user, profile, ready, needsOnboarding } = useAuth();
   const email = settings.supportEmail.trim();
   const whatsapp = settings.whatsapp.replace(/\D/g, '');
   const emailLink = email ? `mailto:${email}` : '';
   const whatsappLink = whatsapp ? `https://wa.me/${whatsapp}` : '';
+  const accountPath = user
+    ? !user.emailVerified ? '/verify-email' : needsOnboarding ? '/onboarding' : '/dashboard'
+    : '';
+  const accountLabel = profile?.role === 'super_admin' ? 'Admin portal' : 'My account';
 
   return (
     <footer className="footer">
@@ -44,7 +50,11 @@ export default function Footer() {
           </div>
         </div>
         <nav aria-label="Platform"><h4>Platform</h4>
-          <a href="/#how">How payment works</a><Link to="/signup">Create an account</Link><Link to="/login">Log in</Link></nav>
+          <a href="/#how">How payment works</a>
+          {ready && user
+            ? <Link to={accountPath}>{accountLabel}</Link>
+            : <><Link to="/signup">Create an account</Link><Link to="/login">Log in</Link></>}
+        </nav>
         <nav aria-label="Support"><h4>Support</h4>
           {emailLink && <a href={emailLink}>Contact us</a>}
           {whatsappLink && <a href={whatsappLink} target="_blank" rel="noreferrer">Chat on WhatsApp</a>}

@@ -9,6 +9,7 @@ export default function PayReturn() {
   const [pay, setPay] = useState(null);
   const [waited, setWaited] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [statusError, setStatusError] = useState('');
 
   useEffect(() => {
     if (!ref) return;
@@ -17,13 +18,19 @@ export default function PayReturn() {
     let inFlight = false;
 
     const readRow = async () => {
-      const { data } = await sb
-        .from('payments')
-        .select('id,status,tx_code')
-        .eq('provider_ref', ref)
-        .maybeSingle();
-      if (!stop) setPay(data);
-      return data?.status;
+      try {
+        const { data, error } = await sb
+          .from('payments')
+          .select('id,status,tx_code')
+          .eq('provider_ref', ref)
+          .maybeSingle();
+        if (error) throw error;
+        if (!stop) setPay(data);
+        return data?.status;
+      } catch (error) {
+        if (!stop) setStatusError(`Could not load the payment status: ${error.message}`);
+        return null;
+      }
     };
 
     const syncAndRead = async () => {
@@ -31,8 +38,9 @@ export default function PayReturn() {
       inFlight = true;
       try {
         await fn('pay-status', { ref });
-      } catch {
-        // Will retry on next interval; user can also click Check again
+        if (!stop) setStatusError('');
+      } catch (error) {
+        if (!stop) setStatusError(`Could not confirm with the payment provider: ${error.message}`);
       } finally {
         inFlight = false;
       }
@@ -72,12 +80,16 @@ export default function PayReturn() {
     setBusy(true);
     try {
       await fn('pay-status', { ref });
-      const { data } = await sb
+      const { data, error } = await sb
         .from('payments')
         .select('id,status,tx_code')
         .eq('provider_ref', ref)
         .maybeSingle();
+      if (error) throw error;
       setPay(data);
+      setStatusError('');
+    } catch (error) {
+      setStatusError(`Could not check the payment status: ${error.message}`);
     } finally {
       setBusy(false);
     }
@@ -108,6 +120,7 @@ export default function PayReturn() {
         <>
           <h1 style={{ marginTop: '2rem' }}>Confirming with the bank</h1>
           <p className="sub">Verifying your payment status with the gateway. Keep this page open.</p>
+          {statusError && <p className="error" role="alert">{statusError}</p>}
           {waited >= 12 && (
             <button className="btn btn-ghost" onClick={recheck} disabled={busy}>
               {busy ? 'Checking...' : 'Check again'}
