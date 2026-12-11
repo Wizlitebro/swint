@@ -466,8 +466,6 @@ select.input{appearance:none;padding-right:3rem;text-overflow:ellipsis;backgroun
 .admin-overview-lower>.panel:nth-child(2){animation-delay:.1s}
 .admin-overview .tiles>div{transition:transform .2s ease,box-shadow .2s ease}
 .admin-overview .tiles>div:hover{transform:translateY(-3px);box-shadow:0 14px 28px rgb(var(--text-primary) / .16)}
-.admin-nav-button{transition:background .18s ease,color .18s ease,transform .18s ease}
-.admin-nav-button:hover{transform:translateX(3px);background:rgb(var(--color-primary) / .07)}
 .provider-summary{list-style:none;margin:.25rem 0 0;padding:0;display:grid;gap:.45rem}
 .provider-summary li{display:flex;justify-content:space-between;align-items:center;gap:1rem;padding:.7rem .2rem;border-bottom:1px solid var(--line);font-size:.9rem}
 .provider-summary li:last-child{border-bottom:0}
@@ -666,12 +664,19 @@ td.mono{font-size:.9rem}
 .account-nav-link svg{flex:none}
 .dashboard-page--receipt .account-nav-link{border-color:rgb(255 255 255 / .3);background:rgb(255 255 255 / .08);color:#fff}
 .dashboard-page--receipt .account-nav-link:hover{background:rgb(255 255 255 / .18)}
+.nav.nav-with-header-nav{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"brand actions" "sections sections";align-items:center;gap:.45rem 1rem}
+.nav-with-header-nav>.logo{grid-area:brand}
+.nav-with-header-nav>.account-nav{grid-area:actions;justify-self:end}
+.dashboard-header-nav{grid-area:sections;width:100%;min-width:0}
+.dashboard-header-nav .admin-navigation{width:100%}
 
 .shared-receipt-notice{max-width:480px;margin:0 auto 1rem;padding:.65rem .85rem;border:1px solid rgb(255 255 255 / .35);border-radius:12px;background:rgb(255 255 255 / .12);color:#fff;font-size:.82rem;text-align:center}
 .receipt-dashboard-link{width:100%;font-size:.95rem;padding:.7rem 1rem}
 @media(max-width:760px){.receipt-stamp{display:none}}
 @media(max-width:620px){
   .dashboard-page>.nav{display:grid;grid-template-columns:1fr;justify-items:stretch;gap:.45rem}
+  .dashboard-page>.nav.nav-with-header-nav{grid-template-columns:minmax(0,1fr);grid-template-areas:"brand" "actions" "sections"}
+  .nav-with-header-nav>.account-nav{justify-self:stretch}
   .account-nav{display:grid;width:100%;grid-template-columns:repeat(3,minmax(0,1fr));gap:.35rem}
   .account-nav-link{gap:.3rem;min-width:0;padding:.48rem .25rem;font-size:.75rem;white-space:nowrap}
   .account-nav-link svg{width:16px;height:16px}
