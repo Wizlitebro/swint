@@ -10,6 +10,10 @@ verify_jwt = false
 verify_jwt = false
 [functions.qr-token]
 verify_jwt = false
+[functions.receipt-share]
+verify_jwt = false
+[functions.receipt-share-view]
+verify_jwt = false
 [functions.verify-qr]
 verify_jwt = false
 [functions.payout]

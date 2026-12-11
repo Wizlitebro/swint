@@ -36,7 +36,7 @@ Additional bundled artwork:
 - `opay.svg` — OPay's logo, downloaded from its official static asset host at `gstatic.opayweb.com`; the mark is owned by OPay.
 - `firstbank-official.svg` — FirstBank's logo, downloaded from [FirstBank Group's official website](https://firstbankgroup.com/ng/wp-content/uploads/2020/01/First-Bank.svg); the mark is owned by FirstBank.
 - `fpno-crest.png` — cropped from the logo published at [Federal Polytechnic Nekede's official website](https://fpno.edu.ng/website-assets/img/logo.png); the crest and wordmark are owned by the institution.
-- `kuda.png` — Kuda Bank logo credited to Digest Africa via [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Kudabank.png), under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). The image is unchanged. Retain this attribution and license, and distribute any adapted version under the same license.
+- `kuda.png` — Kuda's stacked KU/DA mark, downloaded from [Kuda's official site](https://www.kuda.com/wp-content/uploads/2026/07/Kuda-logo-150x150.png) and adapted to remove its solid background. The source does not state an open reuse license; the mark is owned by Kuda and is included only to identify the provider.
 
 The official and Commons-sourced marks above are included only to identify the
 named organizations. Their owners retain all trademark rights; their inclusion

@@ -1,31 +1,65 @@
-const COLORS = ['#3B1B4A', '#E0607E', '#C9A24B', '#1F8F6B', '#8A5AA0', '#B3362F'];
-
-// Horizontal bars. Every bar carries its number, so nothing depends on colour alone.
+// Thin campus lines retain the exact payer count beside each institution.
 export function Bars({ rows, empty = 'No data yet.' }) {
   const max = Math.max(1, ...rows.map((r) => r.value));
   if (!rows.length || rows.every((r) => !r.value)) return <p className="empty">{empty}</p>;
   return (
     <ul className="bars">{rows.map((r) => (
-      <li key={r.label}><span className="bar-l">{r.label}</span>
+      <li key={r.label} aria-label={`${r.description || r.label}: ${r.value.toLocaleString('en-NG')} student payers`}><span className="bar-l" title={r.description || r.label}>{r.label}</span>
         <span className="bar-t"><i style={{ width: `${(r.value / max) * 100}%` }} /></span><b>{r.value.toLocaleString('en-NG')}</b></li>))}</ul>
   );
 }
 
-export function Pie({ rows, empty = 'No data yet.' }) {
-  const total = rows.reduce((a, r) => a + r.value, 0);
-  if (!total) return <p className="empty">{empty}</p>;
-  const R = 70, C = 80; let a0 = -Math.PI / 2;
-  const slices = rows.map((r, i) => {
-    const frac = r.value / total, a1 = a0 + frac * 2 * Math.PI;
-    const d = `M${C},${C} L${C + R * Math.cos(a0)},${C + R * Math.sin(a0)} A${R},${R} 0 ${frac > 0.5 ? 1 : 0} 1 ${C + R * Math.cos(a1)},${C + R * Math.sin(a1)} Z`;
-    a0 = a1; return { ...r, d, frac, color: COLORS[i % COLORS.length] };
-  });
+const money = (kobo) => `₦${(kobo / 100).toLocaleString('en-NG', { maximumFractionDigits: 0 })}`;
+
+export function Candlesticks({ rows, empty = 'No payments in the last 14 days.' }) {
+  if (!rows.length) return <p className="empty">{empty}</p>;
+
+  const values = rows.flatMap((row) => [row.low, row.high]);
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const range = max - min || Math.max(max * 0.1, 1);
+  const domainMin = min - range * 0.08;
+  const domainMax = max + range * 0.08;
+  const domainRange = domainMax - domainMin;
+  const chartTop = 22;
+  const chartBottom = 218;
+  const chartHeight = chartBottom - chartTop;
+  const y = (value) => chartBottom - ((value - domainMin) / domainRange) * chartHeight;
+  const slot = 640 / rows.length;
+
   return (
-    <div className="pie">
-      <svg viewBox="0 0 160 160" width="170" height="170" role="img" aria-label="Pie chart">
-        {slices.length === 1 ? <circle cx={C} cy={C} r={R} fill={slices[0].color} /> : slices.map((s) => <path key={s.label} d={s.d} fill={s.color} stroke="#F4EFE8" strokeWidth="2" />)}
+    <div className="candlestick-chart">
+      <svg viewBox="0 0 720 270" role="img" aria-label="Daily payment amount candlestick chart">
+        {[0, 1, 2, 3].map((step) => {
+          const value = domainMin + (domainRange * (3 - step)) / 3;
+          const lineY = chartTop + (chartHeight * step) / 3;
+          return (
+            <g key={step} className="candle-grid-line">
+              <line x1="52" x2="710" y1={lineY} y2={lineY} />
+              <text x="44" y={lineY + 4} textAnchor="end">{money(value)}</text>
+            </g>
+          );
+        })}
+        {rows.map((row, index) => {
+          const center = 62 + slot * (index + 0.5);
+          const up = row.close >= row.open;
+          const bodyTop = Math.min(y(row.open), y(row.close));
+          const bodyHeight = Math.max(3, Math.abs(y(row.close) - y(row.open)));
+          return (
+            <g className={`candle${up ? ' is-up' : ' is-down'}`} key={row.label} style={{ '--candle-index': index }}>
+              <title>{`${row.label}: open ${money(row.open)}, high ${money(row.high)}, low ${money(row.low)}, close ${money(row.close)}; ${row.count} payment${row.count === 1 ? '' : 's'}`}</title>
+              <line className="candle-wick" x1={center} x2={center} y1={y(row.high)} y2={y(row.low)} />
+              <rect className="candle-body" x={center - Math.min(15, slot * 0.3)} y={bodyTop} width={Math.min(30, slot * 0.6)} height={bodyHeight} rx="2" />
+              <text className="candle-date" x={center} y="246" textAnchor="middle">{row.shortLabel}</text>
+            </g>
+          );
+        })}
       </svg>
-      <ul>{slices.map((s) => <li key={s.label}><i style={{ background: s.color }} />{s.label}<b>{s.value.toLocaleString('en-NG')} ({Math.round(s.frac * 100)}%)</b></li>)}</ul>
+      <div className="candle-key" aria-hidden="true">
+        <span><i className="candle-key-up" />Close at or above open</span>
+        <span><i className="candle-key-down" />Close below open</span>
+        <span>Each candle = one day</span>
+      </div>
     </div>
   );
 }

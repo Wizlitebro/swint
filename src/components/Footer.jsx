@@ -33,7 +33,7 @@ export default function Footer() {
   const accountLabel = profile?.role === 'super_admin' ? 'Admin portal' : 'My account';
 
   return (
-    <footer className="footer">
+    <footer className="footer" data-reveal>
       <div className="wrap footer-grid">
         <div>
           <Logo light />

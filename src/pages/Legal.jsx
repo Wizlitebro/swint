@@ -20,7 +20,7 @@ const PAGES = {
     <h2>How we use it</h2>
     <p>To run your account, confirm payments, issue receipts, prevent fraud and double payments, and show school administrators counts such as how many students paid for a course. Those counts do not include names.</p>
     <h2>Who sees it</h2>
-    <p>The person you pay sees your name, the item and the amount. Our administrators can see payment records. Our service providers (Firebase, Supabase, Resend, Paystack and OPay) process data for us, including sending course-rep invitations to the email address you provide. We do not sell your data.</p>
+    <p>The person you pay sees your name, the item and the amount. Our administrators can see payment records. Our service providers (Firebase, Supabase, Paystack and OPay) process data for us. Course-rep invitation drafts are prepared on the lecturer’s device and sent through their chosen email provider when they press Send. We do not sell your data.</p>
     <h2>Your rights</h2>
     <p>You can ask to see, correct or delete your data by writing to <Mail />. We may have to keep payment records for as long as the law requires.</p>
   </>) },

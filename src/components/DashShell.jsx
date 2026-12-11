@@ -1,28 +1,32 @@
 import { signOut } from 'firebase/auth';
 import { auth } from '../firebase';
-import { useAuth } from '../auth.jsx';
+import { homeFor, useAuth } from '../auth.jsx';
 import Logo from './Logo.jsx';
 import { Link } from 'react-router-dom';
+import { useSiteSettings } from '../siteSettings.jsx';
+import { ExternalLink, LayoutDashboard, LogOut } from 'lucide-react';
 
-const LABEL = { student: 'Student', lecturer: 'Lecturer', super_admin: 'Super Admin' };
-export default function DashShell({ title, sub, children }) {
+export default function DashShell({ title, sub, children, headerNavigation }) {
   const { profile } = useAuth();
+  const { settings } = useSiteSettings();
+  const receiptBackground = settings.dashboardReceiptBackground !== false;
   return (
-    <>
-      <header className="wrap nav">
+    <div className={receiptBackground ? 'dashboard-page dashboard-page--receipt' : 'dashboard-page'}>
+      <header className={`wrap nav${headerNavigation ? ' nav-with-header-nav' : ''}`}>
         <Logo />
-        <div className="nav-links">
-          <Link to="/" className="btn btn-ghost btn-sm">Back to home</Link>
-          <span className="chip">{profile.full_name} <em>{LABEL[profile.role]}</em></span>
-          <button className="btn btn-ghost btn-sm" onClick={() => signOut(auth)}>Log out</button>
-        </div>
+        <nav className="account-nav" aria-label="Account navigation">
+          <Link to={homeFor(profile.role)} className="account-nav-link"><LayoutDashboard size={17} aria-hidden="true" />Dashboard</Link>
+          <Link to="/" className="account-nav-link"><ExternalLink size={17} aria-hidden="true" />Public site</Link>
+          <button type="button" className="account-nav-link" onClick={() => signOut(auth)}><LogOut size={17} aria-hidden="true" />Log out</button>
+        </nav>
+        {headerNavigation && <div className="dashboard-header-nav">{headerNavigation}</div>}
       </header>
       <main className="wrap dash">
         <h1>{title}</h1>
         {sub && <p className="sub">{sub}</p>}
-        {children}
+        <div className="dashboard-content">{children}</div>
       </main>
-    </>
+    </div>
   );
 }
 export const naira = (kobo) => '₦' + (Number(kobo) / 100).toLocaleString('en-NG', { minimumFractionDigits: 0, maximumFractionDigits: 2 });

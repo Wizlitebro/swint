@@ -1,13 +1,18 @@
 import { useSiteSettings } from '../siteSettings.jsx';
 
-export default function Illustration({ caption }) {
+export default function Illustration({ caption, scene }) {
   const { settings } = useSiteSettings();
+  const image = scene === 'pair'
+    ? settings.illustrations.registration
+    : scene === 'course-rep-invite'
+      ? settings.illustrations.courseRepInvite
+      : settings.illustrations.auth;
   return (
     <div className="art">
       <img
         className="art-image"
-        src={settings.illustrations.auth}
-        alt="UnDraw illustration of a person paying with a mobile phone."
+        src={image}
+        alt="Swint' campus illustration."
       />
       {caption && <p>{caption}</p>}
     </div>

@@ -6,41 +6,36 @@ function randomToken() {
     .join('');
 }
 
+function emailLine(value: string) {
+  return value.replace(/[\r\n\t]+/g, ' ').trim();
+}
+
 async function hashToken(token: string) {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-function escapeHtml(value: string) {
-  return value.replace(/[&<>"']/g, (char) => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-  })[char]!);
-}
-
-async function expireInvitation(id: string) {
-  const { error } = await db.from('course_rep_invitations')
-    .update({ expires_at: new Date().toISOString() })
-    .eq('id', id);
-  if (error) console.error('Could not expire unsent course-rep invitation:', error.code);
-}
-
 Deno.serve(handler(async (req) => {
-  if (req.method !== 'POST') throw new HttpError(405, 'Use POST to send an invitation.');
+  if (req.method !== 'POST') throw new HttpError(405, 'Use POST to prepare an invitation.');
   const me = await requireUser(req);
   if (me.role !== 'lecturer' || !me.approved) throw new HttpError(403, 'Only approved lecturers can invite course reps.');
 
-  const body = await req.json().catch(() => null);
-  const courseId = typeof body?.courseId === 'string' ? body.courseId : '';
-  const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+  const payload = await req.json().catch(() => null);
+  const courseId = typeof payload?.courseId === 'string' ? payload.courseId : '';
+  const email = typeof payload?.email === 'string' ? payload.email.trim().toLowerCase() : '';
   if (!courseId || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
     throw new HttpError(400, 'Enter a valid student email and select a course.');
   }
 
-  const resendKey = env('RESEND_API_KEY');
-  const sender = env('RESEND_FROM');
-  const appUrl = env('INVITE_APP_URL').replace(/\/+$/, '');
-  if (!resendKey || !sender || !appUrl) {
-    throw new HttpError(503, 'Course-rep email is not configured. Set RESEND_API_KEY, RESEND_FROM, and INVITE_APP_URL.');
+  const appUrl = (env('INVITE_APP_URL') || 'https://swint-2027.web.app').trim().replace(/\/+$/, '');
+  let invitationUrl: URL;
+  try {
+    invitationUrl = new URL('/accept-course-rep', appUrl);
+  } catch {
+    throw new HttpError(500, 'The course-rep invitation URL is not configured correctly.');
+  }
+  if (invitationUrl.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(invitationUrl.hostname)) {
+    throw new HttpError(500, 'The course-rep invitation URL must use HTTPS.');
   }
 
   const { data: course, error: courseError } = await db.from('courses')
@@ -95,7 +90,7 @@ Deno.serve(handler(async (req) => {
 
   const token = randomToken();
   const tokenHash = await hashToken(token);
-  const { data: invitation, error: insertError } = await db.from('course_rep_invitations')
+  const { error: insertError } = await db.from('course_rep_invitations')
     .insert({
       course_id: course.id,
       student_id: student.id,
@@ -103,44 +98,24 @@ Deno.serve(handler(async (req) => {
       email,
       token_hash: tokenHash,
       expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
-    })
-    .select('id')
-    .single();
+    });
   if (insertError) {
     console.error('Could not create course-rep invitation:', insertError.code);
     throw new HttpError(500, 'Could not create the invitation. Try again.');
   }
 
-  const link = `${appUrl}/accept-course-rep?token=${token}`;
-  const courseName = `${course.code} · ${course.title}`;
-  const recipientName = escapeHtml(student.full_name);
-  const lecturerName = escapeHtml(me.full_name);
-  const escapedCourseName = escapeHtml(courseName);
-  const escapedLink = escapeHtml(link);
-  let response: Response;
-  try {
-    response = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${resendKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        from: sender,
-        to: [email],
-        subject: `Course rep invitation: ${course.code}`,
-        text: `Hi ${student.full_name}, ${me.full_name} invited you to become course rep for ${courseName}. Accept using this verified student account: ${link}\n\nThis link expires in 7 days.`,
-        html: `<p>Hi ${recipientName},</p><p>${lecturerName} invited you to become course rep for <strong>${escapedCourseName}</strong>.</p><p><a href="${escapedLink}">Review and accept the invitation</a></p><p>This link expires in 7 days and can only be accepted by the verified student account it was sent to.</p>`,
-      }),
-    });
-  } catch (error) {
-    console.error('Resend request failed:', error);
-    await expireInvitation(invitation.id);
-    throw new HttpError(502, 'We could not send the invitation email. Check your Resend setup and try again.');
-  }
+  invitationUrl.searchParams.set('token', token);
+  const courseName = `${emailLine(course.code)} · ${emailLine(course.title)}`;
+  const subject = `Course rep invitation: ${emailLine(course.code)}`;
+  const body = [
+    `Hi ${emailLine(student.full_name)},`,
+    '',
+    `${emailLine(me.full_name)} invited you to become course rep for ${courseName}.`,
+    '',
+    `Review and accept the invitation using your verified student account: ${invitationUrl.href}`,
+    '',
+    'This invitation link expires in 7 days.',
+  ].join('\n');
 
-  if (!response.ok) {
-    console.error('Resend rejected course-rep invitation:', response.status);
-    await expireInvitation(invitation.id);
-    throw new HttpError(502, 'We could not send the invitation email. Check your Resend setup and try again.');
-  }
-
-  return json({ message: 'Invitation email sent.' });
+  return json({ email, subject, body });
 }));

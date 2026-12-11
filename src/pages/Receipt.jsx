@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import QRCode from 'qrcode';
 import { sb } from '../supabase';
-import { fn } from '../api';
+import { fn, publicFn } from '../api';
 import { naira } from '../components/DashShell.jsx';
 import Logo from '../components/Logo.jsx';
 
@@ -60,8 +60,8 @@ async function qrWithLogo(value) {
   return canvas.toDataURL('image/png');
 }
 
-export default function Receipt() {
-  const { id } = useParams();
+export default function Receipt({ shared = false }) {
+  const { id, token } = useParams();
   const [p, setP] = useState(null);
   const [paymentError, setPaymentError] = useState('');
   const [qr, setQr] = useState('');
@@ -69,9 +69,41 @@ export default function Receipt() {
   const [err, setErr] = useState('');
   const [qrBusy, setQrBusy] = useState(false);
   const [qrRetry, setQrRetry] = useState(0);
+  const [referenceCopied, setReferenceCopied] = useState(false);
+  const [shareBusy, setShareBusy] = useState(false);
+  const [shareUrl, setShareUrl] = useState('');
+  const [shareMessage, setShareMessage] = useState('');
+  const [shareError, setShareError] = useState('');
+
+  useEffect(() => {
+    if (!shared) return undefined;
+    const previousTitle = document.title;
+    const existingRobots = document.querySelector('meta[name="robots"]');
+    const previousRobotsContent = existingRobots?.content;
+    const robotsMeta = existingRobots || document.createElement('meta');
+    robotsMeta.name = 'robots';
+    robotsMeta.content = 'noindex, nofollow, noarchive';
+    if (!existingRobots) document.head.appendChild(robotsMeta);
+    document.title = "Shared Swint' payment receipt";
+    return () => {
+      document.title = previousTitle;
+      if (existingRobots) robotsMeta.content = previousRobotsContent;
+      else robotsMeta.remove();
+    };
+  }, [shared]);
 
   useEffect(() => {
     let active = true;
+    if (shared) {
+      publicFn('receipt-share-view', { token })
+        .then(({ receipt }) => {
+          if (active) setP(receipt);
+        })
+        .catch((error) => {
+          if (active) setPaymentError(`Could not load this shared receipt: ${error.message}`);
+        });
+      return () => { active = false; };
+    }
     sb.from('payments')
       .select('id,tx_code,status,total_kobo,amount_kobo,payer_name,paid_at,provider,item:items(title,payee_name,programme:academic_programmes(name,department:departments(name,academic_unit:academic_units(name),school:schools(short_name,name))),cohort:academic_cohorts(name),course:courses(code,title,lecturer_name))')
       .eq('id', id)
@@ -89,7 +121,7 @@ export default function Receipt() {
         if (active) setPaymentError(`Could not load this receipt: ${error.message}`);
       });
     return () => { active = false; };
-  }, [id]);
+  }, [id, shared, token]);
 
   useEffect(() => {
     if (p?.status !== 'success') return;
@@ -103,7 +135,9 @@ export default function Receipt() {
       inFlight = true;
       setQrBusy(true);
       try {
-        const result = await fn('qr-token', { payment_id: id });
+        const result = shared
+          ? await publicFn('qr-token', { share_token: token })
+          : await fn('qr-token', { payment_id: id });
         const tokenExpiresAt = Number(result.expires_at) || Date.now() + 30000;
         const image = await qrWithLogo(`${window.location.origin}/verify?t=${result.token}`);
         if (tokenExpiresAt <= Date.now()) throw new Error('The QR code expired while loading. Refreshing it now.');
@@ -158,17 +192,87 @@ export default function Receipt() {
       clearInterval(countdown);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [p?.status, id, qrRetry]);
+  }, [p?.status, id, qrRetry, shared, token]);
+
+  const copyReference = async () => {
+    setShareError('');
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('Clipboard access is unavailable in this browser.');
+      await navigator.clipboard.writeText(p.tx_code);
+      setReferenceCopied(true);
+    } catch (error) {
+      setShareError(`Could not copy the transaction reference: ${error.message}`);
+    }
+  };
+
+  const copyShareLink = async () => {
+    setShareError('');
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('Clipboard access is unavailable in this browser.');
+      await navigator.clipboard.writeText(shareUrl);
+      setShareMessage('Share link copied.');
+    } catch (error) {
+      setShareError(`Could not copy the share link: ${error.message}`);
+    }
+  };
+
+  const shareReceipt = async () => {
+    setShareBusy(true);
+    setShareError('');
+    setShareMessage('');
+    try {
+      const { token: shareToken } = await fn('receipt-share', { action: 'create', payment_id: id });
+      const url = new URL(`/shared-receipt/${shareToken}`, window.location.origin).href;
+      setShareUrl(url);
+      if (navigator.share) {
+        try {
+          await navigator.share({ title: "Swint' payment receipt", text: 'View my verified payment receipt.', url });
+          setShareMessage('Receipt link shared.');
+        } catch (error) {
+          if (error.name === 'AbortError') setShareMessage('Share link is ready below. Sharing was cancelled.');
+          else throw error;
+        }
+      } else {
+        try {
+          if (!navigator.clipboard?.writeText) throw new Error('Clipboard access is unavailable.');
+          await navigator.clipboard.writeText(url);
+          setShareMessage('Share link copied.');
+        } catch {
+          setShareMessage('Share link created. Copy it from the field below.');
+        }
+      }
+    } catch (error) {
+      setShareError(`Could not create a share link: ${error.message}`);
+    } finally {
+      setShareBusy(false);
+    }
+  };
+
+  const disableShareLinks = async () => {
+    if (!window.confirm('Disable every public share link for this receipt? Anyone using an old link will lose access.')) return;
+    setShareBusy(true);
+    setShareError('');
+    setShareMessage('');
+    try {
+      await fn('receipt-share', { action: 'revoke', payment_id: id });
+      setShareUrl('');
+      setShareMessage('All public share links for this receipt are disabled.');
+    } catch (error) {
+      setShareError(`Could not disable the share links: ${error.message}`);
+    } finally {
+      setShareBusy(false);
+    }
+  };
 
   if (paymentError) {
-    return <main className="wrap" style={{ padding: '4rem 0' }}><p className="error" role="alert">{paymentError}</p><Link to="/student">Back to dashboard</Link></main>;
+    return <main className="wrap" style={{ padding: '4rem 0' }}><p className="error" role="alert">{paymentError}</p><Link to={shared ? '/' : '/student'}>{shared ? 'Back to Swint' : 'Back to dashboard'}</Link></main>;
   }
   if (!p) return <main className="wrap" style={{ padding: '4rem 0' }}>Loading...</main>;
   if (p.status !== 'success') {
     return (
       <main className="wrap" style={{ padding: '4rem 0' }}>
         <p>This payment has not been confirmed yet.</p>
-        <Link to="/student">Back</Link>
+        <Link to={shared ? '/' : '/student'}>{shared ? 'Back to Swint' : 'Back'}</Link>
       </main>
     );
   }
@@ -183,16 +287,27 @@ export default function Receipt() {
 
   return (
     <main className="receipt-page">
+      <div className="receipt-stamp" aria-hidden="true">
+        <span className="receipt-stamp-check">✓</span>
+        <b>VERIFIED</b>
+        <span>SWINT'</span>
+      </div>
       <div className="wrap receipt-page-inner">
         <header className="page-top">
           <Logo />
-          <Link to="/student" className="btn btn-ghost btn-sm">My dashboard</Link>
+          <Link to={shared ? '/' : '/student'} className="btn btn-ghost btn-sm">{shared ? 'Visit Swint' : 'My dashboard'}</Link>
         </header>
 
-        <div className="receipt big">
+        {shared && <p className="shared-receipt-notice">Shared receipt: anyone with this link can view the full receipt and its live verification QR.</p>}
+        <article className="receipt big">
           <div className="receipt-heading">
-            <span className="paid bg-success/15 text-success">Payment confirmed</span>
+            <span className="paid">Payment confirmed</span>
             <h1>Thank you<br />for your payment!</h1>
+          </div>
+          <div className="receipt-verification" role="img" aria-label="Payment verified">
+            <span className="receipt-sparks receipt-sparks-left" aria-hidden="true"><i /><i /><i /></span>
+            <span className="receipt-success-icon" aria-hidden="true"><span className="receipt-verified-seal">✓</span></span>
+            <span className="receipt-sparks receipt-sparks-right" aria-hidden="true"><i /><i /><i /></span>
           </div>
 
           <div className="receipt-meta">
@@ -211,7 +326,23 @@ export default function Receipt() {
               </div>
             )}
             {academicPath && <div><dt>Academic group</dt><dd>{academicPath}</dd></div>}
-            <div><dt>Transaction ID</dt><dd className="mono">{p.tx_code}</dd></div>
+            <div>
+              <dt>Transaction ID</dt>
+              <dd className="receipt-reference">
+                <span className="mono">{p.tx_code}</span>
+                {!shared && (
+                  <button className="copy-reference-button" type="button" onClick={copyReference}
+                    aria-label={referenceCopied ? 'Transaction reference copied' : 'Copy transaction reference'}
+                    title={referenceCopied ? 'Copied' : 'Copy transaction reference'}>
+                    {referenceCopied ? (
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6" /></svg>
+                    ) : (
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3" /></svg>
+                    )}
+                  </button>
+                )}
+              </dd>
+            </div>
           </dl>
 
           <div className="receipt-total"><span>Total paid</span><b>{naira(p.total_kobo)}</b></div>
@@ -229,11 +360,30 @@ export default function Receipt() {
             </div>
           </div>
 
-          {err && <p className="error" role="alert">{err}</p>}
-          <Link to="/student" className="btn btn-primary receipt-dashboard-link">Back to my dashboard</Link>
-        </div>
+          {!shared && (
+            <section className="receipt-share">
+              <p>Anyone with the link can see the full receipt and live QR. The page is marked not to appear in search results.</p>
+              <div className="receipt-share-actions">
+                <button className="btn btn-primary btn-sm" type="button" onClick={shareReceipt} disabled={shareBusy}>
+                  {shareBusy ? 'Preparing link…' : 'Share receipt'}
+                </button>
+                <button className="btn btn-ghost btn-sm" type="button" onClick={disableShareLinks} disabled={shareBusy}>Disable shared links</button>
+              </div>
+              {shareUrl && (
+                <div className="receipt-share-link">
+                  <label htmlFor="receipt-share-url">Public receipt link</label>
+                  <div><input id="receipt-share-url" className="input" type="url" readOnly value={shareUrl} /><button className="btn btn-ghost btn-sm" type="button" onClick={copyShareLink}>Copy link</button></div>
+                </div>
+              )}
+              {shareMessage && <p className="ok" role="status">{shareMessage}</p>}
+              {shareError && <p className="error" role="alert">{shareError}</p>}
+            </section>
+          )}
 
-        <p className="receipt-back-link"><Link to="/student">Back to my items</Link></p>
+          {err && <p className="error" role="alert">{err}</p>}
+          {!shared && <Link to="/student" className="btn btn-primary receipt-dashboard-link">Back to my dashboard</Link>}
+        </article>
+        <p className="receipt-back-link"><Link to={shared ? '/' : '/student'}>{shared ? 'Back to Swint' : 'Back to my items'}</Link></p>
       </div>
     </main>
   );

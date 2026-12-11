@@ -65,11 +65,26 @@ Deno.serve(async (req) => {
 
     if (profile?.disabled_at) return json({ error: 'This account has been disabled. Contact Swint support for help.' }, 403);
 
+    let institutionTheme = null;
+    let institutionThemeError = '';
+    if (profile?.school_id) {
+      const { data: school, error: themeLoadError } = await db.from('schools')
+        .select('theme_id,primary_hex,accent_hex')
+        .eq('id', profile.school_id)
+        .maybeSingle();
+      if (themeLoadError || !school) {
+        institutionThemeError = themeLoadError?.message || 'The profile institution could not be found.';
+        console.error('Could not load the institution theme:', institutionThemeError);
+      } else {
+        institutionTheme = school;
+      }
+    }
+
     const token = await new SignJWT({ role: 'authenticated', email })
       .setProtectedHeader({ alg: 'HS256' }).setSubject(uid).setAudience('authenticated')
       .setIssuedAt().setExpirationTime('1h')
       .sign(new TextEncoder().encode(Deno.env.get('SB_JWT_SECRET')!));
-    return json({ token, profile: profile ?? null });
+    return json({ token, profile: profile ?? null, institutionTheme, institutionThemeError });
   } catch (e) {
     console.error(e);
     return json({ error: 'Could not start your session. Log in again.' }, 401);

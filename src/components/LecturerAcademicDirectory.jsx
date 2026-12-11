@@ -136,7 +136,7 @@ export default function LecturerAcademicDirectory() {
   );
 
   return (
-    <section className="panel">
+    <section className="panel academic-directory">
       <h2>Institution academic directory</h2>
       <p className="note">Manage your institution’s faculties or schools, departments, programmes, and classes/cohorts. Changes are shared with students and other lecturers at this institution. Removing an entry takes two confirmations; linked entries are deactivated to preserve records, while unused entries are permanently deleted.</p>
       {error && <p className="error" role="alert">{error}</p>}
@@ -165,7 +165,7 @@ export default function LecturerAcademicDirectory() {
       )}
       {selectedUnit && <>
         <h3>{selectedUnit.name} departments</h3>
-        <form className="inline-form" onSubmit={(event) => addEntry(
+        <form className="inline-form directory-entry-form" onSubmit={(event) => addEntry(
           event,
           'departments',
           { school_id: profile.school_id, academic_unit_id: unitId, name: departmentName.trim() },
@@ -186,7 +186,7 @@ export default function LecturerAcademicDirectory() {
       </>}
       {selectedDepartment && <>
         <h3>{selectedDepartment.name} programmes</h3>
-        <form className="inline-form" onSubmit={(event) => addEntry(
+        <form className="inline-form directory-entry-form" onSubmit={(event) => addEntry(
           event,
           'academic_programmes',
           { department_id: departmentId, name: programmeName.trim() },
@@ -206,7 +206,7 @@ export default function LecturerAcademicDirectory() {
       </>}
       {selectedProgramme && <>
         <h3>{selectedProgramme.name} classes / cohorts</h3>
-        <form className="inline-form" onSubmit={(event) => addEntry(
+        <form className="inline-form directory-entry-form" onSubmit={(event) => addEntry(
           event,
           'academic_cohorts',
           { programme_id: programmeId, name: cohortName.trim() },

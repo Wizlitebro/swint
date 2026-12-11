@@ -41,6 +41,7 @@ export default function App() {
         <Route path="/verify" element={<VerifyQr />} />
         <Route path="/pay/return" element={<Guard roles={['student']}><PayReturn /></Guard>} />
         <Route path="/receipt/:id" element={<Guard roles={['student']}><Receipt /></Guard>} />
+        <Route path="/shared-receipt/:token" element={<Receipt shared />} />
         <Route path="/student" element={<Guard roles={['student']}><Student /></Guard>} />
         <Route path="/lecturer" element={<Guard roles={['lecturer']}><Lecturer /></Guard>} />
         <Route path="/admin" element={<Guard roles={['super_admin']}><Admin /></Guard>} />

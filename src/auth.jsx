@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
 import { Navigate, useLocation } from 'react-router-dom';
 import { auth } from './firebase';
@@ -14,10 +14,52 @@ export function AuthProvider({ children }) {
   const [s, setS] = useState({ user: null, profile: null, ready: false, needsOnboarding: false, error: '' });
   const [themeError, setThemeError] = useState('');
   const { settings } = useSiteSettings();
+  const siteTheme = useRef(settings.theme);
+  useEffect(() => { siteTheme.current = settings.theme; }, [settings.theme]);
   const sync = useCallback(async (user, onboard) => {
     if (!user || !user.emailVerified) { clearSession(); setS({ user, profile: null, ready: true, needsOnboarding: false, error: '' }); return null; }
+    const cacheKey = `swint-institution-theme:${user.uid}`;
+    let cachedTheme = false;
+    try {
+      const savedTheme = localStorage.getItem(cacheKey);
+      if (savedTheme) {
+        applyInstitutionTheme(JSON.parse(savedTheme));
+        cachedTheme = true;
+      }
+    } catch (error) {
+      console.error('Could not read the cached institution theme:', error);
+      setThemeError('Your saved institution theme could not be read. Loading the current theme now.');
+    }
     try {
       const d = await loadSession(user, onboard);
+      if (d.profile?.school_id) {
+        let institutionTheme = d.institutionTheme;
+        let institutionThemeError = d.institutionThemeError || '';
+        if (institutionTheme === undefined) {
+          const { data, error } = await sb.from('schools').select('theme_id,primary_hex,accent_hex')
+            .eq('id', d.profile.school_id).maybeSingle();
+          institutionTheme = data;
+          if (error || !data) institutionThemeError = error?.message || 'The profile institution could not be found.';
+        }
+        if (institutionTheme) {
+          applyInstitutionTheme(institutionTheme);
+          try {
+            localStorage.setItem(cacheKey, JSON.stringify(institutionTheme));
+          } catch (error) {
+            console.error('Could not cache the institution theme:', error);
+          }
+          setThemeError('');
+        } else {
+          if (!cachedTheme) applyInstitutionTheme(siteTheme.current || DEFAULT_THEME_ID);
+          if (institutionThemeError) {
+            console.error('Could not load the institution theme:', institutionThemeError);
+            setThemeError(`Could not load your institution's theme. The last saved theme was kept when available. ${institutionThemeError}`);
+          }
+        }
+      } else {
+        applyInstitutionTheme(siteTheme.current || DEFAULT_THEME_ID);
+        setThemeError('');
+      }
       setS({ user, profile: d.profile, ready: true, needsOnboarding: !d.profile, error: '' });
       return d;
     } catch (e) {
@@ -29,35 +71,12 @@ export function AuthProvider({ children }) {
   useEffect(() => onAuthStateChanged(auth, (u) => { setS((p) => ({ ...p, ready: false })); sync(u); }), [sync]);
   useEffect(() => {
     if (!s.ready) return undefined;
-    let active = true;
-    const schoolId = s.profile?.school_id;
-    setThemeError('');
-    if (!schoolId) {
+    if (!s.profile?.school_id) {
       applyInstitutionTheme(settings.theme || DEFAULT_THEME_ID);
-      return undefined;
+      setThemeError('');
     }
-
-    applyInstitutionTheme(DEFAULT_THEME_ID);
-    sb.from('schools').select('theme_id,primary_hex,accent_hex').eq('id', schoolId).maybeSingle()
-      .then(({ data, error }) => {
-        if (!active) return;
-        if (error || !data) {
-          const message = error?.message || 'The profile institution could not be found.';
-          console.error('Could not load the institution theme:', message);
-          setThemeError(`Could not load your institution's theme. Showing the default theme instead. ${message}`);
-          applyInstitutionTheme(DEFAULT_THEME_ID);
-          return;
-        }
-        applyInstitutionTheme(data);
-      })
-      .catch((error) => {
-        if (!active) return;
-        console.error('Could not load the institution theme:', error);
-        setThemeError(`Could not load your institution's theme. Showing the default theme instead. ${error.message}`);
-        applyInstitutionTheme(DEFAULT_THEME_ID);
-      });
-    return () => { active = false; };
-  }, [s.ready, s.profile?.school_id, settings.theme]);
+    return undefined;
+  }, [s.profile?.school_id, s.ready, settings.theme]);
   const value = { ...s, themeError, refresh: () => sync(auth.currentUser), onboard: (b) => sync(auth.currentUser, b) };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

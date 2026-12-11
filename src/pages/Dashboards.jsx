@@ -54,7 +54,7 @@ export function Student() {
   const load = useCallback(() => {
     sb.from('items').select(ITEM_COLS).eq('status', 'open').neq('created_by', profile.id).order('deadline', { nullsFirst: false }).then(({ data }) => setToPay(data || []));
     sb.from('course_reps').select('course:courses(id,code,title)').eq('student_id', profile.id).then(({ data }) => setRepCourses((data || []).map((r) => r.course)));
-    sb.from('payments').select('id,item_id,status,tx_code,total_kobo,paid_at,item:items(title,payee_name,programme:academic_programmes(name,department:departments(name,academic_unit:academic_units(name),school:schools(short_name,name))),cohort:academic_cohorts(name),course:courses(code,title,lecturer_name))').eq('payer_id', profile.id).eq('status', 'success').order('paid_at', { ascending: false }).then(({ data }) => setPaid(data || []));
+    sb.from('payments').select('id,item_id,status,tx_code,total_kobo,paid_at,item:items(title,description,deadline,payee_name,programme:academic_programmes(name,department:departments(name,academic_unit:academic_units(name),school:schools(short_name,name))),cohort:academic_cohorts(name),course:courses(code,title,lecturer_name))').eq('payer_id', profile.id).eq('status', 'success').order('paid_at', { ascending: false }).then(({ data }) => setPaid(data || []));
   }, [profile.id]);
   useEffect(load, [load]);
   const paidIds = new Set(paid.map((p) => p.item_id));
@@ -204,16 +204,23 @@ function LecturerAccount() {
   );
 }
 
-function RepRow({ course, rep, onChanged }) {
+function RepRow({ course, rep, pending, hasRepError, onChanged }) {
   const [email, setEmail] = useState(''); const [msg, setMsg] = useState(null); const [busy, setBusy] = useState(false);
   const invite = async (e) => {
     e.preventDefault();
     setBusy(true); setMsg(null);
     try {
-      await invokeFunction('invite-course-rep', { courseId: course.id, email: email.trim() });
-      setMsg({ text: `Invitation sent to ${email.trim()}. They become the course rep after accepting.` });
+      const invitation = await invokeFunction('invite-course-rep', { courseId: course.id, email: email.trim() });
+      const [localPart, domain] = invitation.email.split('@');
+      const recipient = `${encodeURIComponent(localPart)}@${encodeURIComponent(domain)}`;
+      const mailto = `mailto:${recipient}?subject=${encodeURIComponent(invitation.subject)}&body=${encodeURIComponent(invitation.body)}`;
+      setMsg({
+        text: `Invitation email prepared for ${invitation.email}. Review it in your email app and press Send.`,
+        mailto,
+      });
       setEmail('');
-      onChanged();
+      await onChanged();
+      window.location.href = mailto;
     } catch (error) {
       setMsg({ bad: true, text: error.message });
     } finally {
@@ -227,15 +234,32 @@ function RepRow({ course, rep, onChanged }) {
     else { setMsg({ text: 'Course rep removed. Their open items were closed.' }); onChanged(); }
     setBusy(false);
   };
+  const displayedRepName = rep?.name || pending?.name;
   return (
     <li className="rep-row">
-      <div><b>{course.code}</b><span>{course.title}</span></div>
-      <div>{rep ? <><b>{rep.name}</b><span>{rep.email}</span><button className="linkbtn" type="button" onClick={remove} disabled={busy}>Remove</button></> : <span>No course rep yet</span>}</div>
-      <form onSubmit={invite} className="rep-form">
-        <input className="input" type="email" placeholder="Student email" value={email} onChange={(e) => setEmail(e.target.value)} required disabled={busy} />
-        <button className="btn btn-ghost btn-sm" disabled={busy}>{busy ? 'Sending...' : rep ? 'Invite replacement' : 'Invite'}</button>
+      <div className="rep-course">
+        <div className="rep-course-heading">
+          <b>{course.code}</b>
+          {displayedRepName && <span className={`rep-course-name ${rep ? '' : 'rep-course-name-pending'}`}>{rep ? 'Rep' : 'Invitee'} · {displayedRepName}</span>}
+        </div>
+        <span>{course.title}</span>
+      </div>
+      <div className="rep-details">
+        {rep ? <>
+          <span>{rep.email}</span>
+          {pending && <span className="rep-course-status">Invitation pending for {pending.name}</span>}
+          <button className="linkbtn" type="button" onClick={remove} disabled={busy}>Remove</button>
+        </> : pending ? <>
+          <span>Awaiting acceptance</span>
+          <span>{pending.email}</span>
+        </> : hasRepError ? <span>Could not load rep status</span> : <span>No course rep yet</span>}
+      </div>
+      <form onSubmit={invite} className="rep-form" aria-label={`Email invitation for ${course.code}`}>
+        <label className="sr" htmlFor={`course-rep-email-${course.id}`}>Student's verified email address</label>
+        <input id={`course-rep-email-${course.id}`} className="input" type="email" autoComplete="email" maxLength={254} placeholder="Student's verified email" value={email} onChange={(e) => setEmail(e.target.value)} required disabled={busy} />
+        <button className="btn btn-ghost btn-sm" disabled={busy}>{busy ? 'Preparing...' : 'Prepare invite'}</button>
       </form>
-      {msg && <p className={msg.bad ? 'error' : 'ok'} role="status">{msg.text}</p>}
+      {msg && <p className={msg.bad ? 'error' : 'ok'} role="status">{msg.text}{msg.mailto && <> <a href={msg.mailto}>Open email draft</a></>}</p>}
     </li>);
 }
 
@@ -303,22 +327,47 @@ export function Lecturer() {
   const [tab, setTab] = useState('Items');
   const [courses, setCourses] = useState(null);
   const [reps, setReps] = useState({});
+  const [pendingReps, setPendingReps] = useState({});
+  const [repLoadError, setRepLoadError] = useState('');
+  const [repQueryError, setRepQueryError] = useState('');
   const [items, setItems] = useState([]);
   const [programmes, setProgrammes] = useState(null);
   const [cohorts, setCohorts] = useState(null);
   const [f, setF] = useState({ code: '', title: '', programme_id: '', cohort_id: '' });
   const [err, setErr] = useState('');
   const load = useCallback(async () => {
-    const [c, r, i] = await Promise.all([
+    const pendingRequest = invokeFunction('list-course-rep-invitations', {})
+      .then((data) => ({ data }))
+      .catch((error) => ({ error }));
+    const [c, r, i, pendingResult] = await Promise.all([
       sb.from('courses').select('id,code,title,programme_id,cohort_id,programme:academic_programmes(name),cohort:academic_cohorts(name)')
         .eq('lecturer_id', profile.id).eq('school_id', profile.school_id).order('code'),
-      sb.from('course_reps').select('course_id,student_id,student:profiles(full_name,email)').eq('assigned_by', profile.id),
+      sb.from('course_reps').select('course_id,student_id,student:profiles!course_reps_student_id_fkey(full_name,email)').eq('assigned_by', profile.id),
       sb.from('items').select(ITEM_COLS).eq('created_by', profile.id).order('created_at', { ascending: false }),
+      pendingRequest,
     ]);
     setCourses(c.data || []); setItems(i.data || []);
-    setReps(Object.fromEntries((r.data || []).map((x) => [x.course_id, { student_id: x.student_id, name: x.student?.full_name, email: x.student?.email }])));
+    if (r.error) {
+      setRepQueryError(`Could not load active course reps: ${r.error.message}`);
+      setReps({});
+    } else {
+      setRepQueryError('');
+      setReps(Object.fromEntries((r.data || []).map((x) => [x.course_id, { student_id: x.student_id, name: x.student?.full_name || x.student?.email, email: x.student?.email }])));
+    }
+    if (pendingResult.error) {
+      setRepLoadError(`Could not load pending course-rep invitations: ${pendingResult.error.message}`);
+      setPendingReps({});
+    } else {
+      setRepLoadError('');
+      const invitationsByCourse = {};
+      for (const invitation of pendingResult.data.invitations || []) {
+        if (!invitationsByCourse[invitation.course_id]) invitationsByCourse[invitation.course_id] = invitation;
+      }
+      setPendingReps(invitationsByCourse);
+    }
   }, [profile.id, profile.school_id]);
   useEffect(() => { if (profile.approved) load(); }, [profile.approved, load]);
+  useEffect(() => { if (profile.approved && tab === 'Course reps') load(); }, [profile.approved, tab, load]);
   useEffect(() => {
     let active = true;
     if (!profile.department_id) { setProgrammes([]); return () => { active = false; }; }
@@ -398,8 +447,13 @@ export function Lecturer() {
         </>) : tab === 'Course reps' ? (
         courses.length === 0 ? <Empty>Add a course first, then appoint its course rep here.</Empty> : (
           <>
-            <p className="note">Invite a student in this course's programme and class/cohort. They must accept before becoming the course rep; each course has one rep.</p>
-            <ul className="rows">{courses.map((c) => <RepRow key={c.id} course={c} rep={reps[c.id]} onChanged={load} />)}</ul>
+            <div className="rep-toolbar">
+              <p className="note">Enter the verified email on the student’s Swint account. Prepare the invitation and send it from your email app; the student must accept while signed in to that account and be in this course’s programme and class/cohort.</p>
+              <button className="btn btn-ghost btn-sm" type="button" onClick={load}>Refresh status</button>
+            </div>
+            {repQueryError && <p className="error" role="alert">{repQueryError}</p>}
+            {repLoadError && <p className="error" role="alert">{repLoadError}</p>}
+            <ul className="rows">{courses.map((c) => <RepRow key={c.id} course={c} rep={reps[c.id]} pending={pendingReps[c.id]} hasRepError={Boolean(repQueryError)} onChanged={load} />)}</ul>
           </>)) : (
         courses.length === 0 ? <Empty>Add a course first. Every item belongs to one of your courses.</Empty> : (
           <>

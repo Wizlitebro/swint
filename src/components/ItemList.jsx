@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { BookOpen, CalendarDays, CircleCheck } from 'lucide-react';
 import { naira } from './DashShell.jsx';
 
 export default function ItemList({ items, onClose, onPay, paidIds, empty }) {
@@ -56,42 +57,13 @@ export default function ItemList({ items, onClose, onPay, paidIds, empty }) {
                   onClick={() => toggleCard(i.id)}
                 >
                   <b>{i.title}{i.archived_at ? ' · Archived' : ''}</b>
-                  <span>
-                    Pay {i.payee_name || 'the collector'}{paymentAudience ? ` · ${paymentAudience}` : ''} ·{' '}
-                    {i.deadline
-                      ? <span className="deadline">{late ? 'Deadline passed' : 'Due ' + new Date(i.deadline).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' })}</span>
-                      : 'No deadline'}
-                    {i.status === 'closed' ? ' · Closed' : ''}
-                  </span>
+                  <span>Pay {i.payee_name || 'the collector'}{paymentAudience ? ` · ${paymentAudience}` : ''}{i.status === 'closed' ? ' · Closed' : ''}</span>
                 </button>
-
-                <div className={`item-drawer ${isOpen ? 'is-open' : ''}`}>
-                  <div className="item-drawer-inner">
-                    {course && (
-                      <p className="meta">
-                        For {course.code}: {course.title}
-                        {course.lecturer_name ? ` · Published by ${course.lecturer_name}` : ''}
-                      </p>
-                    )}
-                    {academicPath && <p className="meta">{academicPath}</p>}
-                    {i.description && <p>{i.description}</p>}
-                    {i.image_urls?.length > 0 && (
-                      <div className="imgs">
-                        {i.image_urls.map((u, idx) => (
-                          <a
-                            key={u}
-                            href={u}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="shuffle-tile"
-                            style={{ '--i': idx }}
-                          >
-                            <img src={u} alt={i.title} loading="lazy" />
-                          </a>
-                        ))}
-                      </div>
-                    )}
-                  </div>
+                <div className="item-inline-details">
+                  {course && <span><BookOpen size={13} aria-hidden="true" />{course.code}</span>}
+                  <span><CalendarDays size={13} aria-hidden="true" />{i.deadline
+                    ? late ? 'Deadline passed' : 'Due ' + new Date(i.deadline).toLocaleDateString('en-NG', { day: 'numeric', month: 'short' })
+                    : 'No deadline'}</span>
                 </div>
               </div>
             </div>
@@ -100,7 +72,7 @@ export default function ItemList({ items, onClose, onPay, paidIds, empty }) {
               <b className="currency">{naira(i.amount_kobo)}</b>
               <div className="side-actions">
                 {onPay && (paid
-                  ? <span className="badge ok-b bg-success/15 text-success">Paid</span>
+                  ? <span className="paid-indicator"><CircleCheck size={17} aria-hidden="true" />Paid</span>
                   : !late && <button type="button" className="btn btn-primary btn-sm" onClick={() => onPay(i)}>Pay</button>)}
                 {onClose && i.status === 'open' && (
                   <button type="button" className="btn btn-ghost btn-sm" onClick={() => onClose(i.id)}>Close</button>
@@ -109,6 +81,34 @@ export default function ItemList({ items, onClose, onPay, paidIds, empty }) {
                   <button type="button" className="btn btn-ghost btn-sm" onClick={() => setActiveId(null)}>
                     Collapse
                   </button>
+                )}
+              </div>
+            </div>
+            <div className={`item-drawer ${isOpen ? 'is-open' : ''}`}>
+              <div className="item-drawer-inner">
+                {course && (
+                  <p className="meta">
+                    For {course.code}: {course.title}
+                    {course.lecturer_name ? ` · Published by ${course.lecturer_name}` : ''}
+                  </p>
+                )}
+                {academicPath && <p className="meta">{academicPath}</p>}
+                {i.description && <p>{i.description}</p>}
+                {i.image_urls?.length > 0 && (
+                  <div className="imgs">
+                    {i.image_urls.map((u, idx) => (
+                      <a
+                        key={u}
+                        href={u}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="shuffle-tile"
+                        style={{ '--i': idx }}
+                      >
+                        <img src={u} alt={i.title} loading="lazy" />
+                      </a>
+                    ))}
+                  </div>
                 )}
               </div>
             </div>

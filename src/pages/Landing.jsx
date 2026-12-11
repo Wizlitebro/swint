@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { BookOpen, CalendarDays, Check, CircleCheck, Copy, CreditCard, ExternalLink, LayoutDashboard, LogIn, Pause, Play, ReceiptText, ShieldCheck, UserPlus } from 'lucide-react';
 import Logo from '../components/Logo.jsx';
 import Footer from '../components/Footer.jsx';
+import HamburgerMenu from '../components/HamburgerMenu.jsx';
 import { sb } from '../supabase';
 import { useSiteSettings } from '../siteSettings.jsx';
 import { useAuth } from '../auth.jsx';
@@ -56,6 +58,114 @@ function TickerRow({ names, reverse = false }) {
   );
 }
 
+const journeySteps = [
+  {
+    label: 'Item details',
+  },
+  {
+    label: 'Payment',
+  },
+  {
+    label: 'Receipt',
+  },
+];
+
+function PaymentJourneyPreview() {
+  const [activeStep, setActiveStep] = useState(0);
+  const [playing, setPlaying] = useState(false);
+
+  useEffect(() => {
+    if (!playing) return undefined;
+    const timer = setTimeout(() => {
+      if (activeStep === journeySteps.length - 1) {
+        setActiveStep(0);
+        setPlaying(false);
+      } else {
+        setActiveStep(activeStep + 1);
+      }
+    }, 2200);
+    return () => clearTimeout(timer);
+  }, [activeStep, playing]);
+
+  const chooseStep = (index) => {
+    setPlaying(false);
+    setActiveStep(index);
+  };
+
+  return (
+    <section id="preview" className="wrap section journey-preview" data-reveal>
+      <div className="journey-intro">
+        <p className="eyebrow">PAYMENT PREVIEW</p>
+        <h2>From course item to verified receipt</h2>
+        <p>Sample screens show the details students review before and after paying.</p>
+      </div>
+      <div className="journey-panel">
+        <nav className="journey-steps" aria-label="Payment preview steps">
+          {journeySteps.map((step, index) => (
+            <button key={step.label} type="button" aria-current={activeStep === index ? 'step' : undefined}
+              onClick={() => chooseStep(index)}>
+              <span className="journey-step-number">0{index + 1}</span>
+              <span>{step.label}</span>
+            </button>
+          ))}
+        </nav>
+        <div className="journey-content">
+          <div className="journey-copy" aria-live="polite">
+            <span className="journey-counter">STEP 0{activeStep + 1} / 03</span>
+            <h3>{journeySteps[activeStep].label}</h3>
+            <p>{[
+              'Check the course, amount and due date before checkout.',
+              'Swint waits for the payment provider to confirm the transaction.',
+              'Find the paid item, receipt reference and verification status in your dashboard.',
+            ][activeStep]}</p>
+            <button className="btn btn-ghost btn-sm journey-play" type="button" aria-pressed={playing}
+              onClick={() => setPlaying((current) => !current)}>
+              {playing ? <Pause size={15} aria-hidden="true" /> : <Play size={15} aria-hidden="true" />}
+              {playing ? 'Pause demo' : 'Play demo'}
+            </button>
+          </div>
+          <div className="journey-screen" key={activeStep} role="group" aria-label={`Preview: ${journeySteps[activeStep].label}`}>
+            <div className="journey-screen-top"><b>SWINT<span>•</span></b><small>{activeStep === 2 ? 'SAMPLE RECEIPT' : 'STUDENT DASHBOARD'}</small></div>
+            {activeStep === 0 && (
+              <div className="journey-screen-body">
+                <div className="journey-screen-heading"><div><span>OPEN ITEM</span><b>Course handout</b></div><strong>₦1,500</strong></div>
+                <div className="journey-detail"><BookOpen size={15} aria-hidden="true" /><span>GST 111 · General Studies</span></div>
+                <div className="journey-detail"><CalendarDays size={15} aria-hidden="true" /><span>Due 12 Dec</span></div>
+                <div className="journey-action"><CreditCard size={16} aria-hidden="true" />Continue to payment</div>
+              </div>
+            )}
+            {activeStep === 1 && (
+              <div className="journey-screen-body journey-payment">
+                <span className="journey-screen-label">PAYMENT STATUS</span>
+                <div className="journey-provider-row"><img src="/bank-logos/paystack.svg" alt="Paystack" /><strong>₦1,500</strong></div>
+                <div className="journey-status-row">
+                  <ShieldCheck size={19} aria-hidden="true" />
+                  <div><b>Awaiting confirmation</b><span>Swint checks Paystack's response before marking this paid.</span></div>
+                </div>
+                <div className="journey-provider-foot"><Check size={14} aria-hidden="true" />Secure provider checkout</div>
+              </div>
+            )}
+            {activeStep === 2 && (
+              <div className="journey-screen-body journey-receipt">
+                <div className="journey-receipt-heading">
+                  <div><ReceiptText size={17} aria-hidden="true" /><span>PAYMENT RECEIPT</span></div>
+                  <span className="journey-paid"><CircleCheck size={14} aria-hidden="true" />Paid</span>
+                </div>
+                <b className="journey-receipt-item">Course handout</b>
+                <span className="journey-receipt-course">GST 111 · General Studies</span>
+                <div className="journey-receipt-total"><span>Amount paid</span><strong>₦1,500</strong></div>
+                <div className="journey-reference"><span>Reference · SW-8F2A1C</span><Copy size={14} aria-hidden="true" /></div>
+                <div className="journey-verified"><ShieldCheck size={14} aria-hidden="true" />Verified by Swint</div>
+              </div>
+            )}
+            <span className="journey-disclaimer">Sample data · no payment is made</span>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export default function Landing() {
   const { settings } = useSiteSettings();
   const { user, profile, ready, needsOnboarding } = useAuth();
@@ -90,28 +200,48 @@ export default function Landing() {
     return () => { active = false; };
   }, []);
 
+  useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || !('IntersectionObserver' in window)) return undefined;
+    const landing = document.querySelector('.landing-page');
+    if (!landing) return undefined;
+    landing.classList.add('reveal-ready');
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        entry.target.classList.toggle('is-visible', entry.isIntersecting);
+      });
+    }, { threshold: 0.12, rootMargin: '0px 0px -36px 0px' });
+    const targets = landing.querySelectorAll('[data-reveal]');
+    targets.forEach((target) => observer.observe(target));
+    return () => {
+      observer.disconnect();
+      landing.classList.remove('reveal-ready');
+    };
+  }, []);
+
   const banks = [...new Set((settings.banks || []).filter((name) => bankLogos[name]))];
 
   return (
-    <>
+    <div className="landing-page">
       <header className="wrap nav">
         <Logo />
-        <nav className="nav-links" aria-label="Main navigation">
-          <a href="#how">How it works</a>
-          <a href="#spaces">Who it is for</a>
-          {ready && user ? (
-            <Link to={accountPath} className="btn btn-primary btn-sm">{accountLabel}</Link>
-          ) : (
-            <>
-              <Link to="/login" className="btn btn-ghost btn-sm">Log in</Link>
-              <Link to="/signup" className="btn btn-primary btn-sm">Sign up</Link>
-            </>
-          )}
-        </nav>
+        <HamburgerMenu label="Open main menu" className="landing-menu">
+          <nav className="menu-items" aria-label="Main navigation">
+            <a className="menu-item" href="#how"><ExternalLink size={18} aria-hidden="true" />How it works</a>
+            <a className="menu-item" href="#spaces"><ExternalLink size={18} aria-hidden="true" />Who it is for</a>
+            {ready && user ? (
+              <Link to={accountPath} className="menu-item"><LayoutDashboard size={18} aria-hidden="true" />{accountLabel}</Link>
+            ) : (
+              <>
+                <Link to="/login" className="menu-item"><LogIn size={18} aria-hidden="true" />Log in</Link>
+                <Link to="/signup" className="menu-item"><UserPlus size={18} aria-hidden="true" />Sign up</Link>
+              </>
+            )}
+          </nav>
+        </HamburgerMenu>
       </header>
 
       <main>
-        <section className="wrap hero">
+        <section className="wrap hero" data-reveal>
           <div className="hero-copy">
             <h1>{settings.heroTitle}</h1>
             <p className="lead">{settings.heroLead}</p>
@@ -125,14 +255,15 @@ export default function Landing() {
                 </>
               )}
             </div>
+            <a className="hero-preview-link" href="#preview">View payment preview <span aria-hidden="true">↓</span></a>
           </div>
           <div className="hero-art">
-            <img src={settings.illustrations.landing} alt="Swint' illustration of a person paying with a mobile phone." />
+            <img src={settings.illustrations.landing} alt="Swint' campus payment illustration." />
           </div>
         </section>
 
         {settings.banksEnabled && banks.length > 0 && (
-          <section className="bank-section" aria-label="Nigerian banks, payment providers and campus partners">
+          <section className="bank-section" aria-label="Nigerian banks, payment providers and campus partners" data-reveal>
             <div className="wrap bank-intro">
               <h2>Banks and campus payment methods<br></br> students are familiar with.</h2>
               <p>Students can pay using their preferred banking or campus payment methods.</p>
@@ -142,19 +273,20 @@ export default function Landing() {
           </section>
         )}
 
-        <section id="how" className="wrap section">
+        <section id="how" className="wrap section" data-reveal>
           <h2>How a payment works</h2>
-          <ol className="steps">
-            {steps.map(([title, description], index) => (
+          <ul className="steps">
+            {steps.map(([title, description]) => (
               <li key={title}>
-                <span className="step-n">{index + 1}</span>
                 <div><h3>{title}</h3><p>{description}</p></div>
               </li>
             ))}
-          </ol>
+          </ul>
         </section>
 
-        <section id="spaces" className="wrap section spaces">
+        <PaymentJourneyPreview />
+
+        <section id="spaces" className="wrap section spaces" data-reveal>
           <h2>Three spaces, one platform</h2>
           <div className="space-row">
             <h3>Students</h3>
@@ -170,7 +302,7 @@ export default function Landing() {
           </div>
         </section>
 
-        <section id="stories" className="wrap section testimonials">
+        <section id="stories" className="wrap section testimonials" data-reveal>
           <p className="eyebrow">CAMPUS STORIES</p>
           <h2>Real voices. Real campus experiences.</h2>
           {testimonialsError ? <p className="error" role="status">{testimonialsError}</p> : testimonials.length ? (
@@ -190,12 +322,12 @@ export default function Landing() {
           )}
         </section>
 
-        <section className="wrap cta-band">
+        <section className="wrap cta-band" data-reveal>
           <h2>Ready for your first payment?</h2>
           <Link to="/signup" className="btn btn-gold">Create an account</Link>
         </section>
       </main>
       <Footer />
-    </>
+    </div>
   );
 }

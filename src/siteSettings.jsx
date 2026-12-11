@@ -13,9 +13,12 @@ export const DEFAULT_SITE_SETTINGS = {
   whatsapp: '2348137981597',
   socials: { x: '', instagram: '', facebook: '', github: '' },
   banksEnabled: true,
+  dashboardReceiptBackground: true,
   illustrations: {
-    landing: '/illustrations/mobile-pay.svg',
-    auth: '/illustrations/mobile-pay.svg',
+    landing: '/illustrations/landing.png',
+    auth: '/illustrations/sign-in.png',
+    registration: '/illustrations/registration.png',
+    courseRepInvite: '/illustrations/course-rep-invite.png',
   },
   banks: [
     'Moniepoint', 'GTBank', 'FirstBank', 'Access Bank', 'Zenith Bank', 'UBA',
@@ -40,13 +43,17 @@ function normalizeSettings(value) {
   if (!THEMES.some((availableTheme) => availableTheme.id === theme)) {
     throw new Error('The saved site theme is not one of the available themes.');
   }
+  const illustrations = { ...DEFAULT_SITE_SETTINGS.illustrations, ...(value.illustrations || {}) };
+  if (illustrations.landing === '/illustrations/mobile-pay.svg') illustrations.landing = DEFAULT_SITE_SETTINGS.illustrations.landing;
+  if (illustrations.auth === '/illustrations/mobile-pay.svg') illustrations.auth = DEFAULT_SITE_SETTINGS.illustrations.auth;
   return {
     ...DEFAULT_SITE_SETTINGS,
     ...value,
     theme,
     socials: { ...DEFAULT_SITE_SETTINGS.socials, ...(value.socials || {}) },
-    illustrations: { ...DEFAULT_SITE_SETTINGS.illustrations, ...(value.illustrations || {}) },
+    illustrations,
     banks: Array.isArray(value.banks) ? value.banks : DEFAULT_SITE_SETTINGS.banks,
+    dashboardReceiptBackground: value?.dashboardReceiptBackground !== false,
   };
 }
 

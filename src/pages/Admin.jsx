@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { invokeFunction, sb } from '../supabase';
 import DashShell, { naira } from '../components/DashShell.jsx';
-import { Bars, Pie } from '../components/Charts.jsx';
+import { Bars, Candlesticks } from '../components/Charts.jsx';
 import { THEMES, useSiteSettings } from '../siteSettings.jsx';
 import FilePicker from '../components/FilePicker.jsx';
 import InstitutionThemePicker from '../components/InstitutionThemePicker.jsx';
@@ -14,15 +14,28 @@ const Empty = ({ children }) => <p className="empty">{children}</p>;
 const Table = ({ head, children }) => (<div className="tablewrap"><table><thead><tr>{head.map((h) => <th key={h}>{h}</th>)}</tr></thead><tbody>{children}</tbody></table></div>);
 
 function Overview() {
-  const [o, setO] = useState(null); const [schools, setSchools] = useState([]);
+  const [o, setO] = useState(null); const [schools, setSchools] = useState([]); const [payments, setPayments] = useState([]);
   const [error, setError] = useState('');
   useEffect(() => {
     let active = true;
-    Promise.all([rpc('admin_overview'), rpc('admin_schools_stats')])
-      .then(([overview, schoolRows]) => {
+    const since = new Date();
+    since.setDate(since.getDate() - 14);
+    Promise.all([
+      rpc('admin_overview'),
+      rpc('admin_schools_stats'),
+      sb.from('payments')
+        .select('paid_at,total_kobo')
+        .eq('status', 'success')
+        .gte('paid_at', since.toISOString())
+        .order('paid_at', { ascending: false })
+        .limit(1000),
+    ])
+      .then(([overview, schoolRows, paymentResult]) => {
         if (!active) return;
+        if (paymentResult.error) throw paymentResult.error;
         setO(overview);
         setSchools(schoolRows);
+        setPayments((paymentResult.data || []).reverse());
       })
       .catch((loadError) => {
         console.error('Could not load Super Admin analytics:', loadError);
@@ -33,17 +46,55 @@ function Overview() {
   if (error) return <p className="error" role="alert">{error}</p>;
   if (!o) return <p role="status">Loading dashboard analytics...</p>;
   const tiles = [['Schools', o.schools], ['Students', o.students], ['Lecturers', o.lecturers], ['Paid payments', o.payments], ['Collected', naira(o.volume_kobo)], ["Swint' fees earned", naira(o.fees_kobo)], ['Avg seconds on payment page', o.avg_seconds ?? '-']];
+  const byDay = new Map();
+  payments.forEach((payment) => {
+    if (!payment.paid_at) return;
+    const paidAt = new Date(payment.paid_at);
+    if (Number.isNaN(paidAt.getTime())) return;
+    const day = `${paidAt.getFullYear()}-${String(paidAt.getMonth() + 1).padStart(2, '0')}-${String(paidAt.getDate()).padStart(2, '0')}`;
+    const amount = Number(payment.total_kobo) || 0;
+    const candle = byDay.get(day);
+    if (candle) {
+      candle.high = Math.max(candle.high, amount);
+      candle.low = Math.min(candle.low, amount);
+      candle.close = amount;
+      candle.count += 1;
+    } else {
+      byDay.set(day, { label: day, open: amount, high: amount, low: amount, close: amount, count: 1 });
+    }
+  });
+  const candles = [...byDay.values()].map((candle) => ({
+    ...candle,
+    shortLabel: new Date(`${candle.label}T12:00:00`).toLocaleDateString('en-NG', { day: '2-digit', month: 'short' }),
+  }));
+  const providers = Object.entries(o.by_provider || {});
   return (
-    <>
-      <div className="tiles">{tiles.map(([l, v]) => <div key={l}><b>{v}</b><span>{l}</span></div>)}</div>
+    <div className="admin-overview">
+      <div className="tiles">{tiles.map(([l, v], index) => <div key={l} style={{ '--tile-index': index }}><b>{v}</b><span>{l}</span></div>)}</div>
       {(o.flagged > 0 || o.held_kobo > 0) && <div className="panel warn"><h3>Needs your attention</h3>
         {o.flagged > 0 && <p>{o.flagged} flagged payment{o.flagged > 1 ? 's' : ''}, see Payments.</p>}
         {o.held_kobo > 0 && <p><span className="currency">{naira(o.held_kobo)}</span> collected through OPay is waiting to be paid out, see Payments.</p>}</div>}
-      <div className="two">
-        <div><h2>Bar chart: students who paid, by school</h2><Bars rows={schools.map((s) => ({ label: s.short_name, value: Number(s.payers) }))} empty="No payments yet." /></div>
-        <div><h2>Pie chart: payments by method</h2><Pie rows={Object.entries(o.by_provider || {}).map(([k, v]) => ({ label: k === 'paystack' ? 'Paystack' : 'OPay', value: Number(v) }))} empty="No payments yet." /></div>
+      <section className="panel admin-chart-panel">
+        <div className="admin-section-heading">
+          <div><p className="eyebrow">PAYMENT ACTIVITY · LAST 14 DAYS</p><h2>Daily payment values</h2></div>
+          <span className="admin-chart-note">Open · high · low · close</span>
+        </div>
+        <p className="note">Each candle uses the first, highest, lowest and last successful payment amount recorded that day. Showing up to the latest 1,000 payments.</p>
+        <Candlesticks rows={candles} />
+      </section>
+      <div className="admin-overview-lower">
+        <section className="panel">
+          <div className="admin-section-heading"><div><p className="eyebrow">CAMPUS BREAKDOWN</p><h2>Student payers by school</h2></div></div>
+          <Bars rows={schools.map((school) => ({ label: school.short_name, description: school.name, value: Number(school.payers) }))} empty="No payments yet." />
+        </section>
+        <section className="panel">
+          <div className="admin-section-heading"><div><p className="eyebrow">PAYMENT CHANNELS</p><h2>Payments by method</h2></div></div>
+          {providers.length ? <ul className="provider-summary">{providers.map(([provider, count]) => (
+            <li key={provider}><span>{provider === 'paystack' ? 'Paystack' : provider === 'opay' ? 'OPay' : provider}</span><b>{Number(count).toLocaleString('en-NG')}</b></li>
+          ))}</ul> : <Empty>No payments yet.</Empty>}
+        </section>
       </div>
-    </>
+    </div>
   );
 }
 
@@ -333,7 +384,7 @@ function AcademicDirectory() {
   const selectedDepartment = departments?.find((department) => department.id === departmentId);
   const selectedProgramme = programmes?.find((programme) => programme.id === programmeId);
   return (
-    <section className="panel">
+    <section className="panel academic-directory">
       <h2>Institution academic directory</h2>
       <p className="note">Maintain Institution → Faculty or School → Department → Programme → Class/Cohort. Students select their programme and cohort; lecturers select the target cohort when publishing a course. Use names such as “ND II · 2026/27” for a cohort.</p>
       {error && <p className="error" role="alert">{error}</p>}
@@ -364,7 +415,7 @@ function AcademicDirectory() {
           {selectedUnit && (
             <>
               <h3>{selectedUnit.name} departments</h3>
-              <form className="inline-form" onSubmit={addDepartment}>
+              <form className="inline-form directory-entry-form" onSubmit={addDepartment}>
                 <input className="input" placeholder="Department name" value={departmentName} onChange={(event) => setDepartmentName(event.target.value)} required />
                 <button className="btn btn-primary" disabled={busy}>Add department</button>
               </form>
@@ -376,7 +427,7 @@ function AcademicDirectory() {
           {selectedDepartment && (
             <>
               <h3>{selectedDepartment.name} programmes</h3>
-              <form className="inline-form" onSubmit={addProgramme}>
+              <form className="inline-form directory-entry-form" onSubmit={addProgramme}>
                 <input className="input" placeholder="Programme name" value={programmeName} onChange={(event) => setProgrammeName(event.target.value)} required />
                 <button className="btn btn-primary" disabled={busy}>Add programme</button>
               </form>
@@ -388,7 +439,7 @@ function AcademicDirectory() {
           {selectedProgramme && (
             <>
               <h3>{selectedProgramme.name} classes / cohorts</h3>
-              <form className="inline-form" onSubmit={addCohort}>
+              <form className="inline-form directory-entry-form" onSubmit={addCohort}>
                 <input className="input" placeholder="Class / cohort, e.g. ND II · 2026/27" value={cohortName} onChange={(event) => setCohortName(event.target.value)} required />
                 <button className="btn btn-primary" disabled={busy}>Add class / cohort</button>
               </form>
@@ -592,7 +643,13 @@ function SiteSettings() {
       };
       await saveSettings(next);
       setForm(next);
-      setMessage(`${slot === 'landing' ? 'Landing' : 'Sign-in and onboarding'} illustration uploaded and saved.`);
+      const labels = {
+        landing: 'Landing page',
+        auth: 'Sign-in',
+        registration: 'Registration',
+        courseRepInvite: 'Course-rep invitation',
+      };
+      setMessage(`${labels[slot]} illustration uploaded and saved.`);
     } catch (uploadError) {
       let cleanupWarning = '';
       if (uploaded) {
@@ -728,7 +785,9 @@ function SiteSettings() {
           <div className="form-grid">
             {[
               ['landing', 'Landing page illustration'],
-              ['auth', 'Sign-in and onboarding illustration'],
+              ['auth', 'Sign-in illustration'],
+              ['registration', 'Registration illustration'],
+              ['courseRepInvite', 'Course-rep invitation illustration'],
             ].map(([slot, label]) => (
               <div className="field" key={slot}>
                 <span>{label}</span>
@@ -755,6 +814,8 @@ function SiteSettings() {
           </div>
           <label className="field"><span>Marquee brands and logos (one name per line)</span><textarea className="input area" rows="4" value={bankText} onChange={(event) => setBankText(event.target.value)} /><small className="note">The same lineup appears on both rows; the second row moves in the opposite direction. Repeated names are removed when saved.</small></label>
           <label className="checks"><input type="checkbox" checked={form.banksEnabled} onChange={(event) => setForm({ ...form, banksEnabled: event.target.checked })} /><span>Show the two moving bank and partner-brand rows</span></label>
+          <label className="checks"><input type="checkbox" checked={form.dashboardReceiptBackground} onChange={(event) => setForm({ ...form, dashboardReceiptBackground: event.target.checked })} /><span>Use the receipt background on all dashboards</span></label>
+          <small className="note">Applies to student, lecturer and Super Admin dashboards. Save site settings to apply the change.</small>
           {error && <p className="error" role="alert">{error}</p>}
           {message && <p className="ok" role="status">{message}</p>}
           <button className="btn btn-primary" disabled={saving || !settingsReady}>{saving ? 'Saving...' : 'Save site settings'}</button>
@@ -1062,6 +1123,72 @@ function ArchivedItems() {
   );
 }
 
+function ActivityCleanup() {
+  const [since, setSince] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+
+  const wipe = async (event) => {
+    event.preventDefault();
+    setError('');
+    setMessage('');
+    const start = new Date(since);
+    if (!since || Number.isNaN(start.getTime())) {
+      setError('Choose a valid start date and time.');
+      return;
+    }
+    if (start > new Date()) {
+      setError('The start time cannot be in the future.');
+      return;
+    }
+    const startLabel = start.toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' });
+    if (!window.confirm(`Permanently delete Swint activity created from ${startLabel} through now? Payment records will be removed from this database, but payments will not be reversed with providers. Accounts, institutions, academic directory entries, site settings and testimonials will be kept. This cannot be undone.`)) return;
+
+    setBusy(true);
+    try {
+      const result = await invokeFunction('admin-wipe-activity', { since: start.toISOString() });
+      const totals = [
+        ['payments', result.payments_deleted],
+        ['receipt links', result.receipt_shares_deleted],
+        ['items', result.items_deleted],
+        ['courses', result.courses_deleted],
+        ['course reps', result.course_reps_deleted],
+        ['invitations', result.invitations_deleted],
+        ['enrollments', result.enrollments_deleted],
+        ['support requests', result.support_requests_deleted],
+      ].filter(([, count]) => Number(count) > 0).map(([label, count]) => `${count} ${label}`);
+      const summary = totals.length ? totals.join(', ') : 'no matching activity records';
+      const retained = Number(result.items_retained_for_payment_history) || 0;
+      setMessage(`Cleanup complete (${summary}).${retained ? ` ${retained} item${retained === 1 ? '' : 's'} retained because older payment history still refers to them.` : ''}${result.image_cleanup_warning ? ` ${result.image_cleanup_warning}` : ''}`);
+      setSince('');
+    } catch (wipeError) {
+      setError(`Could not clear activity: ${wipeError.message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="panel danger-zone activity-cleanup">
+      <h2>Clear test activity</h2>
+      <p>Choose a start date and time. Matching activity from that moment through now will be permanently removed from Supabase.</p>
+      <p className="note">This removes payment records and receipt links, course items and courses without older payment history, course-rep assignments and invitations, course enrollments, and support requests. It keeps all user accounts, institutions, academic directory records, site settings, and testimonials. Pending or flagged payments and unpaid held payouts must be resolved first. It does not delete Firebase accounts, reverse payments, or erase provider records.</p>
+      <form className="activity-cleanup-form" onSubmit={wipe}>
+        <label className="field" htmlFor="activity-cleanup-since">
+          <span>Delete activity created from</span>
+          <input id="activity-cleanup-since" className="input" type="datetime-local" value={since} onChange={(event) => setSince(event.target.value)} required />
+        </label>
+        <button className="btn btn-primary danger-button" type="submit" disabled={busy || !since}>
+          {busy ? 'Clearing activity...' : 'Clear activity through now'}
+        </button>
+      </form>
+      {error && <p className="error" role="alert">{error}</p>}
+      {message && <p className="ok" role="status">{message}</p>}
+    </section>
+  );
+}
+
 function Lecturers() {
   const [pending, setPending] = useState(null);
   const load = useCallback(() => sb.from('profiles').select('id,full_name,email,school:schools(short_name)').eq('role', 'lecturer').eq('approved', false).then(({ data }) => setPending(data || [])), []);
@@ -1074,10 +1201,6 @@ function Lecturers() {
 
 export default function Admin() {
   const [tab, setTab] = useState('Overview');
-  const [position, setPosition] = useState(() => {
-    const saved = localStorage.getItem('swint-admin-navigation');
-    return ['left', 'right', 'top', 'bottom'].includes(saved) ? saved : 'top';
-  });
   const views = {
     Overview,
     Schools,
@@ -1089,48 +1212,24 @@ export default function Admin() {
     Lecturers,
     People: UserManagement,
     'Archived items': ArchivedItems,
+    'Activity cleanup': ActivityCleanup,
     Support: () => <SupportInbox adminMode />,
     'Site settings': SiteSettings,
   };
-  const navGroups = [
-    { label: 'Overview', items: ['Overview'] },
-    { label: 'Campus', items: ['Schools', 'Academic directory', 'Classes'] },
-    { label: 'Payments', items: ['Payments', 'Fees', 'Payment methods'] },
-    { label: 'People', items: ['Lecturers', 'People'] },
-    { label: 'Operations', items: ['Archived items', 'Support'] },
-    { label: 'Experience', items: ['Site settings'] },
-  ];
+  const tabs = Object.keys(views);
   const View = views[tab];
-  const changePosition = (next) => {
-    setPosition(next);
-    localStorage.setItem('swint-admin-navigation', next);
-  };
-  return (
-    <DashShell title="Super Admin" sub="The whole platform at a glance. Names stay in Supabase; this view works with IDs and counts.">
-      <div className="admin-layout" data-position={position}>
-        <nav className="admin-navigation" aria-label="Super Admin sections">
-          <div className="admin-nav-position" role="group" aria-label="Admin menu position">
-            <span className="admin-nav-position-label">Menu layout</span>
-            {['top', 'left', 'right', 'bottom'].map((value) => (
-              <button key={value} type="button" aria-pressed={position === value} title={`Place menu ${value}`}
-                className="admin-nav-position-button" onClick={() => changePosition(value)}>
-                {value[0].toUpperCase() + value.slice(1)}
-              </button>
-            ))}
-          </div>
-          <div className="admin-nav-buttons">
-            {navGroups.map(({ label, items }) => (
-              <section className="admin-nav-group" key={label} aria-label={label}>
-                <span className="admin-nav-group-label">{label}</span>
-                {items.map((name) => (
-                  <button key={name} type="button" className="admin-nav-button" aria-current={tab === name ? 'page' : undefined} onClick={() => setTab(name)}>{name}</button>
-                ))}
-              </section>
-            ))}
-          </div>
-        </nav>
-        <div className="admin-content"><View /></div>
+  const adminNavigation = (
+    <nav className="admin-navigation" aria-label="Super Admin sections">
+      <div className="admin-nav-buttons">
+        {tabs.map((name) => (
+          <button key={name} type="button" className="admin-nav-button" aria-current={tab === name ? 'page' : undefined} onClick={() => setTab(name)}>{name}</button>
+        ))}
       </div>
+    </nav>
+  );
+  return (
+    <DashShell title="Super Admin" sub="The whole platform at a glance. Names stay in Supabase; this view works with IDs and counts." headerNavigation={adminNavigation}>
+      <div className="admin-layout"><div className="admin-content"><View /></div></div>
     </DashShell>
   );
 }

@@ -61,15 +61,11 @@ npx firebase-tools deploy --only hosting --project YOUR_FIREBASE_PROJECT_ID
 
 # Step 8: course-rep invitations
 
-1. Run `supabase/migrations/007_course_rep_invitations.sql` after migration 006. This disables direct course-rep assignment; the invited student must accept the email using their existing verified account.
-2. Verify a sender domain in Resend, add these values to `supabase/secrets.env` (do not commit that file), then upload them:
-   - `RESEND_API_KEY` — the Resend API key.
-   - `RESEND_FROM` — a sender address on the verified domain, for example `Swint' <no-reply@your-domain.com>`.
-   - `INVITE_APP_URL` — the public app URL used in invitation links (for local testing, use the actual Vite port).
-   Run `supabase secrets set --env-file supabase/secrets.env --remote=nuukknqtpugtknqyygbp`.
+1. Run `supabase/migrations/007_course_rep_invitations.sql` after migration 006. This disables direct course-rep assignment; the invited student must accept the invitation using their existing verified account. Apply `supabase/migrations/020_single_use_course_rep_invites.sql` to make accepted invitation links permanently unusable.
+2. No email-service credentials are required. The Edge Function creates a single-use invitation link and the lecturer’s device opens a prefilled `mailto:` draft for them to send. `INVITE_APP_URL` is optional; it defaults to the production site URL and can be set for local testing.
 3. Deploy the Edge Functions:
-   `supabase functions deploy invite-course-rep accept-course-rep --remote=nuukknqtpugtknqyygbp --no-verify-jwt`
-4. In the lecturer dashboard, invite an existing student at the same school. The current rep remains active until the invitee accepts; replacing a rep closes that rep's open items.
+   `supabase functions deploy invite-course-rep accept-course-rep list-course-rep-invitations --remote=nuukknqtpugtknqyygbp --no-verify-jwt`
+4. In the lecturer dashboard, invite an existing student at the same school and course cohort. The lecturer sees the invited student's name beside the course code while the invitation is pending. Review and send the draft from the lecturer’s email app. The current rep remains active until the invitee accepts; replacing a rep closes that rep's open items.
 
 The campus-payment illustration is bundled locally; the app does not fetch artwork from a third-party host at runtime.
 
@@ -85,23 +81,24 @@ The campus-payment illustration is bundled locally; the app does not fetch artwo
 1. Run `supabase/migrations/009_site_customization.sql` after migration 008, then run `supabase/migrations/010_update_brand_marquee.sql`.
 2. The Super Admin's **Site settings** tab controls the global theme, landing headline and introduction, footer contact details, social links, and bank/payment-provider ticker.
 3. Choose from ten curated institutional palettes. The saved public theme applies to visitors who are not signed in to an institution.
-4. Add testimonials only when you have a real quote and permission to publish it. New entries stay as drafts until you publish them; the landing page does not display invented reviews.
-5. The footer defaults to `builds2027@gmail.com` and WhatsApp `+234 813 798 1597`. Social profile icons stay unlinked until their URLs are entered in Site settings.
-6. The two-row marquee uses the single brand lineup saved by migration 010 in both rows; the second row moves in the opposite direction. It includes banks, payment providers, and Federal Polytechnic Nekede. Only names with bundled artwork are shown; logos are muted, not endorsements or a promise that a provider is enabled.
-7. Logo sources and reuse terms are documented in `public/bank-logos/LICENSE.md`.
+4. The **Use the receipt background on all dashboards** setting applies the receipt's green background to student, lecturer, and Super Admin dashboards; clear it to restore the plain dashboard background.
+5. Add testimonials only when you have a real quote and permission to publish it. New entries stay as drafts until you publish them; the landing page does not display invented reviews.
+6. The footer defaults to `builds2027@gmail.com` and WhatsApp `+234 813 798 1597`. Social profile icons stay unlinked until their URLs are entered in Site settings.
+7. The two-row marquee uses the single brand lineup saved by migration 010 in both rows; the second row moves in the opposite direction. It includes banks, payment providers, and Federal Polytechnic Nekede. Only names with bundled artwork are shown; logos retain their brand colors on transparent backgrounds and identify brands only, not endorsements or a promise that a provider is enabled.
+8. Logo sources and reuse terms are documented in `public/bank-logos/LICENSE.md`.
 
 # Step 11: Admin and lecturer account workflows
 
 1. Run `supabase/migrations/011_admin_portal_workflows.sql` after migrations 009 and 010.
 2. Deploy the updated session and Edge Functions (the shared authorization helper now rejects disabled accounts):
-   `supabase functions deploy session pay-init pay-status paystack-webhook opay-webhook qr-token verify-qr payout invite-course-rep accept-course-rep --no-verify-jwt`
-3. Super Admin navigation can be docked left, right, top, or bottom. Its position is saved in this browser.
+   `supabase functions deploy session pay-init pay-status paystack-webhook opay-webhook qr-token verify-qr payout invite-course-rep accept-course-rep list-course-rep-invitations --no-verify-jwt`
+3. Dashboard navigation is available from the blurred top-bar hamburger menu. Super Admin sections also stay at the top and open from a hamburger menu.
 4. The **People** section can move a lecturer to an active institution, optionally archiving their unarchived items. Disabling access retains data and can be reversed. Permanent deletion is separately protected by three matching answers and removes the account's linked Swint records.
 5. Lecturers can change their own institution under **Account**, and must choose whether to keep existing items active at their prior institution or archive them.
 6. Archived items with no payment records can be permanently deleted after confirming the item title, item ID, and the exact phrase `DELETE PERMANENTLY`. Any item referenced by a payment is retained to preserve receipts.
 7. **Site settings** now supports uploading landing and sign-in/onboarding illustrations to the public `site-assets` bucket. Only Super Admins can upload or delete those assets. Use JPG, PNG, or WebP up to 5 MB.
 8. File selection is styled in the lecturer item form and Admin illustration controls. Paystack and OPay are displayed with their local logos.
-9. Super Admin overview includes a bar chart for student payers by school and a pie chart for payments by provider; RPC errors are shown in the dashboard instead of leaving it on a loading state.
+9. Super Admin overview shows daily payment-amount candlesticks from recent successful transactions, compact payer-count lines by school, and payment-provider totals. Analytics and payment-query errors are shown in the dashboard instead of leaving it on a loading state.
 
 # Step 14: institution themes and permanent account deletion
 
@@ -132,7 +129,7 @@ The campus-payment illustration is bundled locally; the app does not fetch artwo
 5. Students only see courses and course payment items for their selected cohort. A payment item shows its purpose, course, lecturer, collector, institution, faculty/school, department, programme, and cohort so students can tell what they are paying for and who receives it.
 6. Existing open course items without a verified cohort are closed by this migration; their records and receipts are retained. Set a target on each legacy course before publishing new items. Existing course-item payment history remains intact.
 7. Redeploy `session`, `pay-init`, `invite-course-rep`, and `verify-qr` so onboarding, checkout, course-rep invitations, and receipt verification enforce/show the programme and cohort:
-   `supabase functions deploy session pay-init invite-course-rep verify-qr --no-verify-jwt --project-ref YOUR_PROJECT_REF`
+   `supabase functions deploy session pay-init invite-course-rep list-course-rep-invitations verify-qr --no-verify-jwt --project-ref YOUR_PROJECT_REF`
 8. If onboarding still reports “Choose your level,” the deployed `session` function is older than this registration flow. Confirm migration 013 has been applied, redeploy `session`, then sign in with the same account and complete onboarding again; do not create a second account.
 
 # Step 15: lecturer-managed academic directory
@@ -142,6 +139,32 @@ The campus-payment illustration is bundled locally; the app does not fetch artwo
    `supabase functions deploy session --no-verify-jwt --project-ref YOUR_PROJECT_REF`
 3. Approved lecturers can use **Lecturer → Academic directory** to add and manage faculties/schools, departments, programmes, and classes/cohorts for their institution. They cannot create or change institutions.
 4. Removing an entry requires two confirmation prompts. If it is linked to students, courses, items, or another directory level, it is deactivated and its records are preserved; otherwise it is permanently deleted. Deactivated entries can be reactivated from the same directory.
+
+# Step 16: date-based test activity cleanup
+
+1. Run `supabase/migrations/021_admin_activity_cleanup.sql` after migration 020.
+2. Deploy the protected cleanup function: `supabase functions deploy admin-wipe-activity --no-verify-jwt --project-ref YOUR_PROJECT_REF`.
+3. Super Admin → **Activity cleanup** accepts a local date and time, then permanently removes matching Supabase payment records, receipt links, support requests, course-rep assignments/invitations, enrollments, items, and courses through the current time. Items with older payment history remain so receipts stay intact. The cleanup refuses to run while the range contains initiated/pending or flagged payments, or unpaid held payouts.
+4. User accounts, institutions, academic directory entries, site settings, and testimonials are kept. This cleanup does not delete Firebase Authentication users, reverse external payments, or erase payment-provider records. Inspect the selected start time before confirming; the database deletion cannot be undone.
+
+## Social link previews
+
+The public page declares Open Graph and Twitter metadata in `index.html` and serves the 1200×630 branded preview image from `public/social-card.png`. The card matches the currently configured landing-page palette and uses the Fraunces wordmark with Swint's straight-apostrophe (`'`) mark. Because social previews use a static image, regenerate the card if the site theme changes. After deploying, social platforms may need their link-preview debugger or cache refresh before showing it for a URL they have already crawled.
+
+## Replace the public illustrations
+
+The default image paths are set in `src/siteSettings.jsx`. To replace the bundled artwork, overwrite the matching file in `public/illustrations/` and keep its filename:
+
+| Page | File |
+| --- | --- |
+| Landing page | `public/illustrations/landing.png` |
+| Sign-in | `public/illustrations/sign-in.png` |
+| Registration | `public/illustrations/registration.png` |
+| Course-rep invitation | `public/illustrations/course-rep-invite.png` |
+
+The source illustrations you provided are JPEGs; the bundled files are PNG conversions so the black backgrounds could be removed. JPEG cannot store transparency. To keep the transparent result, convert your chosen JPEG to a transparent PNG and overwrite the matching `.png` file, then rebuild and redeploy. Do not just rename a `.jpg` to `.png`.
+
+If you want to keep the original JPEG, put it in `public/illustrations/` with its real `.jpg` or `.jpeg` extension and update the matching path in `DEFAULT_SITE_SETTINGS.illustrations` in `src/siteSettings.jsx` (for example, change `/illustrations/landing.png` to `/illustrations/landing.jpg`). Or use Admin → **Global site appearance and content** to upload it directly; JPG/JPEG, PNG, and WebP are accepted (up to 5 MB). An uploaded Admin image is saved as a custom URL and takes precedence over the bundled file. The current landing illustration uses a saved Supabase Storage URL, so replacing a local file alone will not change that image until you upload the replacement in Admin or change the saved setting to the local path.
 
 # How Paystack and OPay payments work
 
@@ -155,6 +178,8 @@ The payment flow is already implemented. The browser asks the `pay-init` Edge Fu
 5. Deploy the payment functions from Step 4 and point Paystack's webhook URL to `https://YOUR_PROJECT_REF.supabase.co/functions/v1/paystack-webhook`. OPay receives its callback URL in the payment request.
 6. Make a small test payment and confirm it appears as successful only after the provider confirms it. OPay collections are held for the Super Admin to mark as paid out to the collector.
 7. The receipt QR contains a short-lived verification token and refreshes every 30 seconds. A small Swint' mark is centered on it; high error correction helps scanners read the code.
+8. For dashboard support requests, run `supabase/migrations/018_support_requests.sql` after migration 017.
+9. For public receipt sharing, run `supabase/migrations/019_receipt_shares.sql` after migration 018, then deploy `receipt-share`, `receipt-share-view`, and the updated `qr-token` functions with `--no-verify-jwt`. Share URLs contain a random 256-bit bearer token stored only as a hash; the payer can disable all links for a receipt. Anyone with an active link can view the full receipt and its rotating verification QR. Shared pages send `noindex` directives and are excluded from search results, but the link should still be treated as public.
 
 ## Enable Paystack for a collection
 

@@ -11,6 +11,7 @@ export default function AcceptCourseRep() {
   const [error, setError] = useState('');
   const [course, setCourse] = useState(null);
   const token = searchParams.get('token') || '';
+  const expired = /expired|already been used/i.test(error);
 
   const accept = async () => {
     setBusy(true);
@@ -27,10 +28,10 @@ export default function AcceptCourseRep() {
 
   return (
     <Shell
-      title={course ? 'Invitation accepted' : 'Course rep invitation'}
-      sub={course ? `You are now the course rep for ${course.code} · ${course.title}.` : 'Review and accept this invitation using the student account it was sent to.'}
+      title={course ? 'Invitation accepted' : expired ? 'Invitation expired' : 'Course rep invitation'}
+      sub={course ? `You are now the course rep for ${course.code} · ${course.title}.` : expired ? 'This single-use invitation has already been accepted or is no longer valid.' : 'Review and accept this invitation using the student account it was sent to.'}
       caption="One course, one rep, every payment accounted for."
-      scene="mail"
+      scene="course-rep-invite"
     >
       <div className="stack">
         {profile?.role !== 'student' && <p className="error" role="alert">Only the invited student account can accept a course-rep invitation.</p>}
@@ -39,7 +40,7 @@ export default function AcceptCourseRep() {
         {course ? (
           <Link className="btn btn-primary btn-block" to="/student">Go to student dashboard</Link>
         ) : (
-          <button className="btn btn-primary btn-block" onClick={accept} disabled={busy || !token || profile?.role !== 'student'}>
+          <button className="btn btn-primary btn-block" onClick={accept} disabled={busy || expired || !token || profile?.role !== 'student'}>
             {busy ? 'Accepting...' : 'Accept invitation'}
           </button>
         )}
