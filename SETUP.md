@@ -21,6 +21,12 @@ npx firebase-tools deploy --only hosting --project YOUR_FIREBASE_PROJECT_ID
 
 `firebase.json` serves the generated `dist` directory and rewrites app routes to `index.html`.
 
+## Progressive Web App and offline use
+
+The production build generates `dist/sw.js` and serves the PWA manifest. On the first online visit, the service worker caches the app shell and bundled images; up to 150 images loaded from other hosts are cached as they are viewed. Opening an already viewed route works offline when its app files are cached.
+
+Successful receipts viewed while signed in are saved in that browser for offline viewing (up to 25 recent receipts). The saved copy includes its transaction reference and is tied to the Firebase account that viewed it. It is a historical copy: payment checkout, live status checks, and QR verification still require internet. Use a personal device; clearing browser site data removes these saved copies.
+
 # Step 4: payments
 
 1. Run `supabase/migrations/003_payments.sql`.

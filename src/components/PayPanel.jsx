@@ -9,8 +9,24 @@ export default function PayPanel({ item, onClose }) {
   const [paymentMethods, setPaymentMethods] = useState(null);
   const [provider, setProvider] = useState(item.providers[0]);
   const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
+  const [online, setOnline] = useState(navigator.onLine);
+  useEffect(() => {
+    const updateOnline = () => setOnline(navigator.onLine);
+    window.addEventListener('online', updateOnline);
+    window.addEventListener('offline', updateOnline);
+    return () => {
+      window.removeEventListener('online', updateOnline);
+      window.removeEventListener('offline', updateOnline);
+    };
+  }, []);
   useEffect(() => {
     let active = true;
+    if (!online) {
+      setFee(null);
+      setPaymentMethods(null);
+      setErr('');
+      return () => { active = false; };
+    }
     Promise.all([
       sb.from('platform_settings').select('value').eq('key', 'fee').maybeSingle(),
       sb.from('platform_settings').select('value').eq('key', 'payments').maybeSingle(),
@@ -20,6 +36,7 @@ export default function PayPanel({ item, onClose }) {
         setErr(`Could not load payment settings${feeResult.error ? `: ${feeResult.error.message}` : methodsResult.error ? `: ${methodsResult.error.message}` : '.'}`);
         return;
       }
+      setErr('');
       setFee(feeResult.data.value);
       setPaymentMethods(methodsResult.data.value);
       const available = item.providers.filter((method) => method === 'paystack' || methodsResult.data.value.opay_enabled === true);
@@ -28,7 +45,7 @@ export default function PayPanel({ item, onClose }) {
       if (active) setErr(`Could not load payment settings: ${loadError.message}`);
     });
     return () => { active = false; };
-  }, [item.providers]);
+  }, [item.providers, online]);
   // Display only. The server works out the real amount again before charging.
   const feeKobo = fee?.enabled ? Math.round((item.amount_kobo * fee.percent_bps) / 10000) : 0;
   const total = item.amount_kobo + (fee?.bearer === 'payee' ? 0 : feeKobo);
@@ -39,6 +56,10 @@ export default function PayPanel({ item, onClose }) {
     item.cohort?.name,
   ].filter(Boolean).join(' / ');
   const go = async () => {
+    if (!navigator.onLine) {
+      setErr('You need an internet connection to open secure checkout and confirm a payment.');
+      return;
+    }
     if (!provider) {
       setErr('No payment methods are currently available for this item.');
       return;
@@ -52,6 +73,7 @@ export default function PayPanel({ item, onClose }) {
       <h3>{item.title}</h3>
       {item.course && <p className="meta">{item.course.code}: {item.course.title}{item.course.lecturer_name ? ` · Published by ${item.course.lecturer_name}` : ''}</p>}
       {audience && <p className="meta">For {audience} · Pay to {item.payee_name || 'the collector'}</p>}
+      {!online && <p className="note" role="status">Payments need an internet connection. Your saved receipts and transaction references remain available offline.</p>}
       <dl className="sum">
         <div><dt>Price</dt><dd className="currency">{naira(item.amount_kobo)}</dd></div>
         {fee?.bearer !== 'payee' && feeKobo > 0 && <div><dt>Swint' fee</dt><dd className="currency">{naira(feeKobo)}</dd></div>}
@@ -65,7 +87,7 @@ export default function PayPanel({ item, onClose }) {
       </div>
       {!availableProviders.length && paymentMethods && <p className="error" role="alert">None of this item's payment methods are currently enabled.</p>}
       {err && <p className="error" role="alert">{err}</p>}
-      <div className="cta"><button className="btn btn-gold" onClick={go} disabled={busy || !fee || !paymentMethods || !provider}>{busy ? 'Opening secure checkout...' : 'Continue to payment'}</button>
+      <div className="cta"><button className="btn btn-gold" onClick={go} disabled={busy || !online || !fee || !paymentMethods || !provider}>{busy ? 'Opening secure checkout...' : 'Continue to payment'}</button>
         <button className="btn btn-ghost" onClick={onClose} disabled={busy}>Cancel</button></div>
       <p className="meta">You will see "Paid" only after the bank confirms the money.</p>
     </div>

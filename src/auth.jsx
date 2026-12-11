@@ -84,13 +84,16 @@ export function AuthProvider({ children }) {
 export const homeFor = (role) => ({ student: '/student', lecturer: '/lecturer', super_admin: '/admin' }[role] || '/login');
 
 // roles omitted = any signed-in, verified user with a profile
-export function RequireAuth({ roles, children }) {
+export function RequireAuth({ roles, children, allowOfflineReceipt = false }) {
   const { user, profile, ready, needsOnboarding, error } = useAuth();
   const location = useLocation();
   if (!ready) return <p className="wrap" style={{ padding: '4rem 0' }}>Loading...</p>;
   if (!user) return <Navigate to="/login" replace state={{ from: location }} />;
   if (!user.emailVerified) return <Navigate to="/verify-email" replace state={{ from: location }} />;
-  if (error) return <main className="wrap" style={{ padding: '4rem 0' }}><p className="error">{error}</p></main>;
+  if (error) {
+    if (allowOfflineReceipt && user) return children;
+    return <main className="wrap" style={{ padding: '4rem 0' }}><p className="error">{error}</p></main>;
+  }
   if (needsOnboarding) return <Navigate to="/onboarding" replace />;
   if (roles && !roles.includes(profile.role)) return <Navigate to={homeFor(profile.role)} replace />;
   return children;

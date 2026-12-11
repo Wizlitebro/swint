@@ -5,6 +5,10 @@ import { sb } from '../supabase';
 import { fn, publicFn } from '../api';
 import { naira } from '../components/DashShell.jsx';
 import Logo from '../components/Logo.jsx';
+import { useAuth } from '../auth.jsx';
+
+const OFFLINE_RECEIPT_PREFIX = 'swint:offline-receipt:';
+const OFFLINE_RECEIPT_LIMIT = 25;
 
 function toHexColor(value, fallback = '#120d1d') {
   const v = (value || '').trim();
@@ -60,10 +64,46 @@ async function qrWithLogo(value) {
   return canvas.toDataURL('image/png');
 }
 
+function readOfflineReceipt(id, ownerUid) {
+  if (!ownerUid) return null;
+  const raw = localStorage.getItem(`${OFFLINE_RECEIPT_PREFIX}${id}`);
+  if (!raw) return null;
+  const snapshot = JSON.parse(raw);
+  if (snapshot.ownerUid !== ownerUid || snapshot.payment?.id !== id || snapshot.payment?.status !== 'success') return null;
+  return snapshot;
+}
+
+function saveOfflineReceipt(payment, ownerUid) {
+  if (!ownerUid) return;
+  const key = `${OFFLINE_RECEIPT_PREFIX}${payment.id}`;
+  const existing = [];
+  for (let index = 0; index < localStorage.length; index += 1) {
+    const storedKey = localStorage.key(index);
+    if (!storedKey?.startsWith(OFFLINE_RECEIPT_PREFIX) || storedKey === key) continue;
+    let savedAt = 0;
+    try {
+      savedAt = Number(JSON.parse(localStorage.getItem(storedKey)).savedAt) || 0;
+    } catch (error) {
+      console.warn('Could not read the timestamp for a saved offline receipt:', error);
+    }
+    existing.push({ key: storedKey, savedAt });
+  }
+  existing.sort((first, second) => first.savedAt - second.savedAt);
+  while (existing.length >= OFFLINE_RECEIPT_LIMIT) {
+    localStorage.removeItem(existing.shift().key);
+  }
+  localStorage.setItem(key, JSON.stringify({ ownerUid, savedAt: Date.now(), payment }));
+}
+
 export default function Receipt({ shared = false }) {
   const { id, token } = useParams();
+  const { user } = useAuth();
+  const [online, setOnline] = useState(navigator.onLine);
   const [p, setP] = useState(null);
   const [paymentError, setPaymentError] = useState('');
+  const [offlineReceipt, setOfflineReceipt] = useState(false);
+  const [offlineSavedAt, setOfflineSavedAt] = useState(null);
+  const [offlineCacheError, setOfflineCacheError] = useState('');
   const [qr, setQr] = useState('');
   const [left, setLeft] = useState(30);
   const [err, setErr] = useState('');
@@ -74,6 +114,16 @@ export default function Receipt({ shared = false }) {
   const [shareUrl, setShareUrl] = useState('');
   const [shareMessage, setShareMessage] = useState('');
   const [shareError, setShareError] = useState('');
+
+  useEffect(() => {
+    const updateOnline = () => setOnline(navigator.onLine);
+    window.addEventListener('online', updateOnline);
+    window.addEventListener('offline', updateOnline);
+    return () => {
+      window.removeEventListener('online', updateOnline);
+      window.removeEventListener('offline', updateOnline);
+    };
+  }, []);
 
   useEffect(() => {
     if (!shared) return undefined;
@@ -94,6 +144,11 @@ export default function Receipt({ shared = false }) {
 
   useEffect(() => {
     let active = true;
+    setP(null);
+    setPaymentError('');
+    setOfflineReceipt(false);
+    setOfflineSavedAt(null);
+    setOfflineCacheError('');
     if (shared) {
       publicFn('receipt-share-view', { token })
         .then(({ receipt }) => {
@@ -102,6 +157,24 @@ export default function Receipt({ shared = false }) {
         .catch((error) => {
           if (active) setPaymentError(`Could not load this shared receipt: ${error.message}`);
         });
+      return () => { active = false; };
+    }
+    const showCachedReceipt = () => {
+      const cached = readOfflineReceipt(id, user?.uid);
+      if (!cached) return false;
+      setP(cached.payment);
+      setOfflineReceipt(true);
+      setOfflineSavedAt(cached.savedAt);
+      return true;
+    };
+    if (!online) {
+      try {
+        if (!showCachedReceipt()) {
+          setPaymentError('You are offline and this receipt has not been saved on this device yet.');
+        }
+      } catch (error) {
+        setPaymentError(`Could not read the saved offline receipt: ${error.message}`);
+      }
       return () => { active = false; };
     }
     sb.from('payments')
@@ -116,15 +189,36 @@ export default function Receipt({ shared = false }) {
           return;
         }
         setP(data);
+        if (data.status === 'success' && user?.uid) {
+          try {
+            saveOfflineReceipt(data, user.uid);
+          } catch (cacheError) {
+            console.error('Could not save an offline receipt copy:', cacheError);
+            setOfflineCacheError(cacheError.message);
+          }
+        }
       })
       .catch((error) => {
-        if (active) setPaymentError(`Could not load this receipt: ${error.message}`);
+        if (!active) return;
+        try {
+          if (showCachedReceipt()) return;
+        } catch (cacheError) {
+          setPaymentError(`Could not load this receipt: ${error.message}. Could not read its saved offline copy: ${cacheError.message}`);
+          return;
+        }
+        setPaymentError(`Could not load this receipt: ${error.message}. No saved offline copy is available for this account.`);
       });
     return () => { active = false; };
-  }, [id, shared, token]);
+  }, [id, online, shared, token, user?.uid]);
 
   useEffect(() => {
     if (p?.status !== 'success') return;
+    if (offlineReceipt) {
+      setQr('');
+      setLeft(0);
+      setErr('');
+      return;
+    }
     let stop = false;
     let inFlight = false;
     let expiresAt = 0;
@@ -192,7 +286,7 @@ export default function Receipt({ shared = false }) {
       clearInterval(countdown);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [p?.status, id, qrRetry, shared, token]);
+  }, [p?.status, id, qrRetry, shared, token, offlineReceipt]);
 
   const copyReference = async () => {
     setShareError('');
@@ -298,16 +392,23 @@ export default function Receipt({ shared = false }) {
           <Link to={shared ? '/' : '/student'} className="btn btn-ghost btn-sm">{shared ? 'Visit Swint' : 'My dashboard'}</Link>
         </header>
 
+        {offlineReceipt && (
+          <p className="offline-receipt-notice" role="status">
+            Saved on this device{offlineSavedAt ? ` on ${new Date(offlineSavedAt).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' })}` : ''}. This is the last confirmed copy; live verification requires an internet connection.
+          </p>
+        )}
+        {!shared && !offlineReceipt && p.status === 'success' && !offlineCacheError && (
+          <p className="offline-receipt-notice" role="status">This receipt and transaction reference are saved on this device for offline viewing.</p>
+        )}
+        {offlineCacheError && <p className="note" role="status">Could not save an offline copy of this receipt: {offlineCacheError}</p>}
         {shared && <p className="shared-receipt-notice">Shared receipt: anyone with this link can view the full receipt and its live verification QR.</p>}
         <article className="receipt big">
           <div className="receipt-heading">
-            <span className="paid">Payment confirmed</span>
+            <span className="paid">{offlineReceipt ? 'Previously confirmed · offline copy' : 'Payment confirmed'}</span>
             <h1>Thank you<br />for your payment!</h1>
           </div>
           <div className="receipt-verification" role="img" aria-label="Payment verified">
-            <span className="receipt-sparks receipt-sparks-left" aria-hidden="true"><i /><i /><i /></span>
-            <span className="receipt-success-icon" aria-hidden="true"><span className="receipt-verified-seal">✓</span></span>
-            <span className="receipt-sparks receipt-sparks-right" aria-hidden="true"><i /><i /><i /></span>
+            <span className="receipt-success-icon" aria-hidden="true">✓</span>
           </div>
 
           <div className="receipt-meta">
@@ -349,25 +450,28 @@ export default function Receipt({ shared = false }) {
 
           <div className="receipt-qr">
             <div className="qr-bold-shell" aria-label="Receipt QR code">
-              {qr
+              {offlineReceipt
+                ? <div className="qr-img qr-placeholder" role="status">Live QR needs internet</div>
+                : qr
                 ? <img className="qr-img" src={qr} alt={`Receipt QR code, valid for ${left} more seconds`} />
                 : <div className="qr-img qr-placeholder" role="status">{qrBusy ? 'Refreshing code…' : 'QR code unavailable'}</div>}
             </div>
             <div className="receipt-qr-copy">
-              <span className="ring" aria-label={`Refreshes in ${left} seconds`}><b>{left}s</b></span>
-              <p>Show this live code to verify your payment. It refreshes automatically.</p>
-              {err && <button className="btn btn-ghost btn-sm" type="button" onClick={() => setQrRetry((attempt) => attempt + 1)} disabled={qrBusy}>Refresh code</button>}
+              <span className="ring" aria-label={offlineReceipt ? 'Offline receipt copy' : `Refreshes in ${left} seconds`}><b>{offlineReceipt ? '—' : `${left}s`}</b></span>
+              <p>{offlineReceipt ? 'Your transaction reference is available offline. Reconnect to load a live verification code.' : 'Show this live code to verify your payment. It refreshes automatically.'}</p>
+              {!offlineReceipt && err && <button className="btn btn-ghost btn-sm" type="button" onClick={() => setQrRetry((attempt) => attempt + 1)} disabled={qrBusy}>Refresh code</button>}
             </div>
           </div>
 
           {!shared && (
             <section className="receipt-share">
               <p>Anyone with the link can see the full receipt and live QR. The page is marked not to appear in search results.</p>
+              {offlineReceipt && <p className="note">Sharing and disabling public links require an internet connection.</p>}
               <div className="receipt-share-actions">
-                <button className="btn btn-primary btn-sm" type="button" onClick={shareReceipt} disabled={shareBusy}>
+                <button className="btn btn-primary btn-sm" type="button" onClick={shareReceipt} disabled={shareBusy || offlineReceipt}>
                   {shareBusy ? 'Preparing link…' : 'Share receipt'}
                 </button>
-                <button className="btn btn-ghost btn-sm" type="button" onClick={disableShareLinks} disabled={shareBusy}>Disable shared links</button>
+                <button className="btn btn-ghost btn-sm" type="button" onClick={disableShareLinks} disabled={shareBusy || offlineReceipt}>Disable shared links</button>
               </div>
               {shareUrl && (
                 <div className="receipt-share-link">
@@ -380,7 +484,7 @@ export default function Receipt({ shared = false }) {
             </section>
           )}
 
-          {err && <p className="error" role="alert">{err}</p>}
+          {!offlineReceipt && err && <p className="error" role="alert">{err}</p>}
           {!shared && <Link to="/student" className="btn btn-primary receipt-dashboard-link">Back to my dashboard</Link>}
         </article>
         <p className="receipt-back-link"><Link to={shared ? '/' : '/student'}>{shared ? 'Back to Swint' : 'Back to my items'}</Link></p>

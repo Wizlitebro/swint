@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { invokeFunction, sb } from '../supabase';
 import DashShell, { naira } from '../components/DashShell.jsx';
 import { Bars, Candlesticks } from '../components/Charts.jsx';
-import { THEMES, useSiteSettings } from '../siteSettings.jsx';
+import { DEFAULT_SITE_SETTINGS, THEMES, useSiteSettings } from '../siteSettings.jsx';
 import FilePicker from '../components/FilePicker.jsx';
 import InstitutionThemePicker from '../components/InstitutionThemePicker.jsx';
 import { DEFAULT_THEME_ID, themeConfig } from '../lib/themes.ts';
@@ -669,6 +669,70 @@ function SiteSettings() {
       setUploading('');
     }
   };
+  const uploadFavicon = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      setError('Favicons must be JPG, PNG or WebP images.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setError('Favicons must be 5 MB or smaller.');
+      return;
+    }
+    setError('');
+    setMessage('');
+    setUploading('favicon');
+    const extension = file.type === 'image/jpeg' ? 'jpg' : file.type.split('/')[1];
+    const path = `site-favicon/${crypto.randomUUID()}.${extension}`;
+    let uploaded = false;
+    try {
+      const { error: uploadError } = await sb.storage.from('site-assets').upload(path, file, {
+        contentType: file.type,
+        cacheControl: '3600',
+      });
+      if (uploadError) throw uploadError;
+      uploaded = true;
+      const url = sb.storage.from('site-assets').getPublicUrl(path).data.publicUrl;
+      const next = { ...form, faviconUrl: url };
+      await saveSettings(next);
+      setForm(next);
+      setMessage('Site favicon uploaded and saved. It will update in visitors’ browser tabs.');
+    } catch (uploadError) {
+      let cleanupWarning = '';
+      if (uploaded) {
+        try {
+          const { error: cleanupError } = await sb.storage.from('site-assets').remove([path]);
+          if (cleanupError) {
+            console.error('Could not clean up an unused favicon upload:', cleanupError);
+            cleanupWarning = ' The unused upload could not be removed.';
+          }
+        } catch (cleanupError) {
+          console.error('Could not clean up an unused favicon upload:', cleanupError);
+          cleanupWarning = ' The unused upload could not be removed.';
+        }
+      }
+      setError(`Could not upload favicon: ${uploadError.message}.${cleanupWarning}`);
+    } finally {
+      setUploading('');
+    }
+  };
+  const resetFavicon = async () => {
+    setError('');
+    setMessage('');
+    setUploading('favicon');
+    try {
+      const next = { ...form, faviconUrl: DEFAULT_SITE_SETTINGS.faviconUrl };
+      await saveSettings(next);
+      setForm(next);
+      setMessage('The default Swint favicon has been restored.');
+    } catch (resetError) {
+      setError(`Could not restore the default favicon: ${resetError.message}`);
+    } finally {
+      setUploading('');
+    }
+  };
   const save = async (event) => {
     event.preventDefault();
     setMessage('');
@@ -782,6 +846,21 @@ function SiteSettings() {
           <label className="field"><span>Landing headline</span><input className="input" value={form.heroTitle} maxLength={140} onChange={(event) => setForm({ ...form, heroTitle: event.target.value })} required /></label>
           <label className="field"><span>Landing introduction</span><textarea className="input area" rows="3" value={form.heroLead} maxLength={360} onChange={(event) => setForm({ ...form, heroLead: event.target.value })} required /></label>
           <label className="field"><span>Footer description</span><textarea className="input area" rows="2" value={form.footerBlurb} maxLength={240} onChange={(event) => setForm({ ...form, footerBlurb: event.target.value })} required /></label>
+          <div className="field">
+            <span>Seasonal site favicon</span>
+            <img className="admin-favicon-preview" src={form.faviconUrl} alt="Current site favicon" />
+            <div className="favicon-actions">
+              <FilePicker
+                accept="image/jpeg,image/png,image/webp"
+                onChange={uploadFavicon}
+                selectedFiles={[]}
+                buttonLabel={uploading === 'favicon' ? 'Uploading...' : 'Choose favicon'}
+                disabled={!settingsReady || Boolean(uploading)}
+              />
+              <button className="btn btn-ghost btn-sm" type="button" onClick={resetFavicon} disabled={!settingsReady || Boolean(uploading)}>Use default</button>
+            </div>
+            <small className="note">Square JPG, PNG or WebP; maximum 5 MB. Uploading updates browser tabs. Installed PWA icons use the install-time icon.</small>
+          </div>
           <div className="form-grid">
             {[
               ['landing', 'Landing page illustration'],

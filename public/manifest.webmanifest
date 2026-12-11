@@ -1,0 +1,18 @@
+{
+  "name": "Swint' — Campus payments with proof",
+  "short_name": "Swint'",
+  "description": "Pay campus dues and keep receipts available offline.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f8f6f1",
+  "theme_color": "#184c30",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

@@ -17,7 +17,9 @@ function Dashboard() {
   const { profile } = useAuth();
   return <Navigate to={homeFor(profile?.role)} replace />;
 }
-const Guard = ({ roles, children }) => <RequireAuth roles={roles}>{children}</RequireAuth>;
+const Guard = ({ roles, allowOfflineReceipt, children }) => (
+  <RequireAuth roles={roles} allowOfflineReceipt={allowOfflineReceipt}>{children}</RequireAuth>
+);
 
 export default function App() {
   const { user, needsOnboarding, ready, themeError } = useAuth();
@@ -40,7 +42,7 @@ export default function App() {
         <Route path="/dashboard" element={<Guard><Dashboard /></Guard>} />
         <Route path="/verify" element={<VerifyQr />} />
         <Route path="/pay/return" element={<Guard roles={['student']}><PayReturn /></Guard>} />
-        <Route path="/receipt/:id" element={<Guard roles={['student']}><Receipt /></Guard>} />
+        <Route path="/receipt/:id" element={<Guard roles={['student']} allowOfflineReceipt><Receipt /></Guard>} />
         <Route path="/shared-receipt/:token" element={<Receipt shared />} />
         <Route path="/student" element={<Guard roles={['student']}><Student /></Guard>} />
         <Route path="/lecturer" element={<Guard roles={['lecturer']}><Lecturer /></Guard>} />
