@@ -326,7 +326,7 @@ select.input{appearance:none;padding-right:3rem;text-overflow:ellipsis;backgroun
 .payment-details small{display:inline-flex;align-items:center;gap:.3rem;color:rgb(var(--text-secondary));font-size:.72rem;line-height:1.35}
 .payment-details small span{font-size:inherit;opacity:1}
 .payment-details small svg{flex:none;color:rgb(var(--color-primary))}
-.payment-details small.payment-item-description{display:-webkit-box;max-width:60ch;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;color:rgb(var(--text-secondary))}
+.payment-details small.payment-item-description{display:-webkit-box;max-width:60ch;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;color:rgb(var(--text-secondary))}
 .payment-list>li>.side{flex:none}
 
 .scanner-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1.1rem}
