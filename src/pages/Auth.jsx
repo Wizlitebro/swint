@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import {
   createUserWithEmailAndPassword, signInWithEmailAndPassword, signInWithPopup,
   sendEmailVerification, sendPasswordResetEmail, updateProfile, signOut,
@@ -62,7 +62,10 @@ export function Signup() {
       nav('/verify-email');
     });
   };
-  const google = () => run(async () => { await signInWithPopup(auth, googleProvider); nav('/dashboard'); });
+  const google = () => run(async () => {
+    const { user } = await signInWithPopup(auth, googleProvider);
+    nav(user.emailVerified ? '/dashboard' : '/verify-email');
+  });
   return (
     <Shell title="Create your account" sub="Pay what you owe and keep a receipt that proves it." caption="A few taps to pay. One clear receipt to keep." scene="pair" flip>
       <form onSubmit={submit} className="stack">
@@ -151,7 +154,7 @@ export function VerifyEmail() {
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [completeVerification, setErr, user]);
-  if (ready && !user) { nav('/login', { replace: true }); return null; }
+  if (ready && !user) return <Navigate to="/login" replace />;
   return (
     <Shell title="Verify your email" sub={user ? `We sent a link to ${user.email}. Open it, then come back here.` : ''} caption="One quick check, then you’re back on track." scene="mail">
       <div className="stack">

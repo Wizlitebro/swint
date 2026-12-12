@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
-import { onAuthStateChanged } from 'firebase/auth';
+import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { Navigate, useLocation } from 'react-router-dom';
 import { auth } from './firebase';
 import { loadSession, clearSession } from './session';
@@ -85,14 +85,24 @@ export const homeFor = (role) => ({ student: '/student', lecturer: '/lecturer', 
 
 // roles omitted = any signed-in, verified user with a profile
 export function RequireAuth({ roles, children, allowOfflineReceipt = false }) {
-  const { user, profile, ready, needsOnboarding, error } = useAuth();
+  const { user, profile, ready, needsOnboarding, error, refresh } = useAuth();
   const location = useLocation();
   if (!ready) return <p className="wrap" style={{ padding: '4rem 0' }}>Loading...</p>;
   if (!user) return <Navigate to="/login" replace state={{ from: location }} />;
   if (!user.emailVerified) return <Navigate to="/verify-email" replace state={{ from: location }} />;
   if (error) {
     if (allowOfflineReceipt && user) return children;
-    return <main className="wrap" style={{ padding: '4rem 0' }}><p className="error">{error}</p></main>;
+    return (
+      <main className="wrap" style={{ padding: '4rem 0' }}>
+        <div className="stack" style={{ maxWidth: 460 }}>
+          <p className="error" role="alert">{error}</p>
+          <div style={{ display: 'flex', gap: '.75rem', flexWrap: 'wrap' }}>
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => refresh()}>Try again</button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => signOut(auth)}>Log out</button>
+          </div>
+        </div>
+      </main>
+    );
   }
   if (needsOnboarding) return <Navigate to="/onboarding" replace />;
   if (roles && !roles.includes(profile.role)) return <Navigate to={homeFor(profile.role)} replace />;
@@ -104,12 +114,18 @@ const MESSAGES = {
   'auth/invalid-credential': 'Email or password is wrong. Check both and try again.',
   'auth/wrong-password': 'Email or password is wrong. Check both and try again.',
   'auth/user-not-found': 'No account uses this email. Sign up first.',
+  'auth/user-disabled': 'This account has been disabled. Contact Swint support for help.',
   'auth/weak-password': 'Use a password of at least 8 characters.',
   'auth/invalid-email': 'Enter a valid email address.',
   'auth/too-many-requests': 'Too many attempts. Wait a few minutes and try again.',
   'auth/popup-closed-by-user': 'Google sign-in was closed before it finished.',
+  'auth/popup-blocked': 'Your browser blocked the Google sign-in popup. Allow popups for this site and try again.',
+  'auth/cancelled-popup-request': 'Another sign-in window is already open. Finish or close it and try again.',
+  'auth/account-exists-with-different-credential': 'An account already exists with this email using a different sign-in method. Log in with email and password instead.',
+  'auth/invalid-api-key': 'Firebase sign-in is not configured for this build. Check VITE_FIREBASE_* in .env and rebuild.',
+  'auth/api-key-not-valid.-please-pass-a-valid-api-key.': 'Firebase sign-in is not configured for this build. Check VITE_FIREBASE_* in .env and rebuild.',
   'auth/unauthorized-domain': 'Google sign-in is not enabled for this site address. Add this hostname in Firebase Console under Authentication → Settings → Authorized domains, then try again.',
   'auth/operation-not-allowed': 'Google sign-in is not enabled for this Firebase project. Enable the Google provider in Firebase Console under Authentication → Sign-in method.',
   'auth/network-request-failed': 'No connection. Check your network and try again.',
 };
-export const friendly = (err) => MESSAGES[err.code] || 'Something went wrong. Try again.';
+export const friendly = (err) => MESSAGES[err?.code] || 'Something went wrong. Try again.';
