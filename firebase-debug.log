@@ -1,0 +1,59 @@
+[debug] [2026-12-12T14:03:54.853Z] ----------------------------------------------------------------------
+[debug] [2026-12-12T14:03:54.862Z] Command:       C:\Program Files\nodejs\node.exe C:\Users\user\AppData\Roaming\npm\node_modules\firebase-tools\lib\bin\firebase.js deploy --only hosting --project swint-2027
+[debug] [2026-12-12T14:03:54.863Z] CLI Version:   15.38.1
+[debug] [2026-12-12T14:03:54.863Z] Platform:      win32
+[debug] [2026-12-12T14:03:54.863Z] Node Version:  v24.22.0
+[debug] [2026-12-12T14:03:54.863Z] Detected Agent: cline
+[debug] [2026-12-12T14:03:54.864Z] Time:          Sat Dec 12 2026 15:03:54 GMT+0100 (West Africa Time)
+[debug] [2026-12-12T14:03:54.864Z] ----------------------------------------------------------------------
+[debug] 
+[debug] [2026-12-12T14:03:59.376Z] > command requires scopes: ["email","openid","https://www.googleapis.com/auth/cloudplatformprojects.readonly","https://www.googleapis.com/auth/firebase","https://www.googleapis.com/auth/cloud-platform"]
+[debug] [2026-12-12T14:03:59.377Z] > authorizing via signed-in user (alagoajoshuadamilola2005@gmail.com)
+[debug] [2026-12-12T14:03:59.377Z] [iam] checking project swint-2027 for permissions ["firebase.projects.get","firebasehosting.sites.update"]
+[debug] [2026-12-12T14:03:59.413Z] Checked if tokens are valid: true, expires at: 1797085156448
+[debug] [2026-12-12T14:03:59.413Z] Checked if tokens are valid: true, expires at: 1797085156448
+[debug] [2026-12-12T14:03:59.416Z] >>> [apiv2][query] POST https://cloudresourcemanager.googleapis.com/v1/projects/swint-2027:testIamPermissions [none]
+[debug] [2026-12-12T14:03:59.416Z] >>> [apiv2][(partial)header] POST https://cloudresourcemanager.googleapis.com/v1/projects/swint-2027:testIamPermissions  x-goog-user-project=swint-2027
+[debug] [2026-12-12T14:03:59.416Z] >>> [apiv2][body] POST https://cloudresourcemanager.googleapis.com/v1/projects/swint-2027:testIamPermissions {"permissions":["firebase.projects.get","firebasehosting.sites.update"]}
+[debug] [2026-12-12T14:04:00.466Z] <<< [apiv2][status] POST https://cloudresourcemanager.googleapis.com/v1/projects/swint-2027:testIamPermissions 200
+[debug] [2026-12-12T14:04:00.467Z] <<< [apiv2][body] POST https://cloudresourcemanager.googleapis.com/v1/projects/swint-2027:testIamPermissions {"permissions":["firebase.projects.get","firebasehosting.sites.update"]}
+[debug] [2026-12-12T14:04:00.473Z] Checked if tokens are valid: true, expires at: 1797085156448
+[debug] [2026-12-12T14:04:00.473Z] Checked if tokens are valid: true, expires at: 1797085156448
+[debug] [2026-12-12T14:04:00.474Z] >>> [apiv2][query] GET https://firebase.googleapis.com/v1beta1/projects/swint-2027 [none]
+[debug] [2026-12-12T14:04:01.515Z] <<< [apiv2][status] GET https://firebase.googleapis.com/v1beta1/projects/swint-2027 200
+[debug] [2026-12-12T14:04:01.516Z] <<< [apiv2][body] GET https://firebase.googleapis.com/v1beta1/projects/swint-2027 {"projectId":"swint-2027","projectNumber":"84650328144","displayName":"Swint'","name":"projects/swint-2027","resources":{"hostingSite":"swint-2027"},"state":"ACTIVE","labels":{"firebase":"enabled"},"etag":"1_f7d8722a-e4e1-42a5-9942-08ed9ee9aac5"}
+[info] 
+[info] === Deploying to 'swint-2027'...
+[info] 
+[info] i  deploying hosting 
+[debug] [2026-12-12T14:04:01.585Z] Checked if tokens are valid: true, expires at: 1797085156448
+[debug] [2026-12-12T14:04:01.586Z] Checked if tokens are valid: true, expires at: 1797085156448
+[debug] [2026-12-12T14:04:01.586Z] >>> [apiv2][query] GET https://firebasehosting.googleapis.com/v1beta1/projects/swint-2027/sites/swint-2027 [none]
+[debug] [2026-12-12T14:04:03.408Z] <<< [apiv2][status] GET https://firebasehosting.googleapis.com/v1beta1/projects/swint-2027/sites/swint-2027 200
+[debug] [2026-12-12T14:04:03.409Z] <<< [apiv2][body] GET https://firebasehosting.googleapis.com/v1beta1/projects/swint-2027/sites/swint-2027 {"name":"projects/swint-2027/sites/swint-2027","defaultUrl":"https://swint-2027.web.app","type":"DEFAULT_SITE"}
+[debug] [2026-12-12T14:04:03.414Z] Checked if tokens are valid: true, expires at: 1797085156448
+[debug] [2026-12-12T14:04:03.414Z] Checked if tokens are valid: true, expires at: 1797085156448
+[debug] [2026-12-12T14:04:03.416Z] >>> [apiv2][query] POST https://firebasehosting.googleapis.com/v1beta1/projects/swint-2027/sites/swint-2027/versions [none]
+[debug] [2026-12-12T14:04:03.416Z] >>> [apiv2][body] POST https://firebasehosting.googleapis.com/v1beta1/projects/swint-2027/sites/swint-2027/versions {"status":"CREATED","labels":{"deployment-tool":"cli-firebase"}}
+[debug] [2026-12-12T14:04:05.574Z] <<< [apiv2][status] POST https://firebasehosting.googleapis.com/v1beta1/projects/swint-2027/sites/swint-2027/versions 200
+[debug] [2026-12-12T14:04:05.574Z] <<< [apiv2][body] POST https://firebasehosting.googleapis.com/v1beta1/projects/swint-2027/sites/swint-2027/versions {"name":"projects/swint-2027/sites/swint-2027/versions/aaa9432eab8c7826","status":"CREATED","config":{},"labels":{"deployment-tool":"cli-firebase"}}
+[info] i  hosting[swint-2027]: beginning deploy... 
+[info] i  hosting[swint-2027]: found 36 files in dist 
+[debug] [2026-12-12T14:04:05.619Z] [hosting] uploading with 200 concurrency
+[debug] [2026-12-12T14:04:05.705Z] Checked if tokens are valid: true, expires at: 1797085156448
+[debug] [2026-12-12T14:04:05.706Z] Checked if tokens are valid: true, expires at: 1797085156448
+[debug] [2026-12-12T14:04:05.708Z] [hosting] hash cache [ZGlzdA] stored for 36 files
+[debug] [2026-12-12T14:04:05.708Z] [hosting][hash queue][FINAL] {"max":72,"min":2,"avg":5.25,"active":0,"complete":36,"success":36,"errored":0,"retried":0,"total":36,"elapsed":85}
+[debug] [2026-12-12T14:04:05.709Z] >>> [apiv2][query] POST https://firebasehosting.googleapis.com/v1beta1/projects/swint-2027/sites/swint-2027/versions/aaa9432eab8c7826:populateFiles [none]
+[debug] [2026-12-12T14:04:05.709Z] >>> [apiv2][body] POST https://firebasehosting.googleapis.com/v1beta1/projects/swint-2027/sites/swint-2027/versions/aaa9432eab8c7826:populateFiles {"files":{"/social-card.png":"8be80bd6ae500b0bcd4de1fb256f62dd9f51257ab12c146ed6f3fa1f965aaa36","/manifest.webmanifest":"1e5a1200ed7aaba407e1e8886b842181f718b03c21df5f6274ee16a53566d3b7","/favicon.svg":"d639922f3809f32c5a15e219672783b9e074a071348ac09912d6da96d998eabb","/illustrations/sign-in.png":"f630bf954c2a429a87b7d4edf0abc7f1c579ea7ad9a1a5516751f10d241707eb","/illustrations/sign-in.jpeg":"644eb5ca9932307df9dd135f499b3a117e00692116bd25687112fc6e97a0b219","/illustrations/registration.png":"b6bf7102d8b2ae44d5f91c8caa2432289bf56ada9205d53b8c787dee1ff1f328","/illustrations/registration.jpeg":"502a348390ea8e847c73cad1b5610e8ed88f8f4ba0b4183e2985f4492dddcbce","/illustrations/mobile-pay.svg":"780078df35be2f6b28fda3ba972f7367c905621722dadd50888f3c536c5cbd31","/illustrations/landing.png":"b1ea33f4f094c301d4dfd5c9ecfe0ebd4a5835cbfd09179fa0ce21f7f5ebacd6","/illustrations/landing-page.jpeg":"18ff80a53cb8121038ea5c5fd947e4c04fe0070d66a51a56b6fd2ddc80dd9cd5","/illustrations/courserep-invite.jpeg":"6bda8f0c4c02808f6a786976b3b1d3ac471b3f401faee90761cc8693667454b8","/illustrations/course-rep-invite.png":"0c3923f153b4e21bbdb73aea64ae2a752e8fbc1ae7f6265b6ef428dc5bbe5e40","/bank-logos/zenithbank.svg":"d7136d9c2075cea83e890b990919eeb55560e5acb42a7be82c6f22c6030f6c00","/bank-logos/wemabank.svg":"36f46883120975cfb77fd26be07a9b5c3e326d4472f0ae5e404fb9c2f06cc900","/bank-logos/uba.svg":"2803b636fd6dd0af790fa3adcb5d6288bc628d1ec40d88fbb3cced6de342b2b7","/bank-logos/sterlingng.svg":"6d6de5af2cb9490abc0859a33ec34c82c4187a93c4179700e8943221062cd63e","/bank-logos/stanbic.svg":"b174a7d3c0785e8256689e837481f9f37b68634fb4d77df39990dd9da5c5b4af","/bank-logos/paystack.svg":"ab6b8c773c2b1aea844e5b32ddf619a86fdd137a29af5cc4d610cdaf4299bfc2","/bank-logos/opay.svg":"c45b110ad73ccf5cf799f985fdd5d0688f17aa37392635948686e1ecd8091b80","/bank-logos/moniepoint.svg":"664e1e4e13e51f4fffc75ff748419c6ac5274bed698627959d3bbb1cc574c2f7","/bank-logos/LICENSE.md":"55733a3cf24ecf6163f44ef3837f9fe67a08aba06e71749c6a76a7459cc3e8b2","/bank-logos/kuda.png":"51d4472079bf62a5d3d0fb191293f7d91a07cd5bb4c51e91e1d4e4e5bbbf019a","/bank-logos/jaizbank.svg":"cd48e933150d0c48a20f15e1bcaecf8c2f2d2f7a9a8a7698eaca7292ed96c94b","/bank-logos/gtco.svg":"d15c596e8c7f8a883910b0e33e0c78583982edd9178a9b6d0f6e079c224a5aa9","/bank-logos/gtbank.svg":"42ce807edf082a767c7aa36ee5653b4d5489d7ddb913efb8cc69f3c5949331f5","/bank-logos/fpno-crest.png":"7bdbc8ea47bb9829d2da558f3913671dbb93afec3105d9a051e68c659381205f","/bank-logos/firstholdco.svg":"c7e4a799203bdb59dd858e036e0b3c2fefc423542ef0dbe67b22ef8116b579d3","/bank-logos/firstbank-official.svg":"281a2b350068f216b9d81dddf39ac65fa18383f18ae6c05878c00971ea2b13fd","/bank-logos/fidelity.svg":"707db0ed91b7ad74f818a9b7018d5df2a02655d390696972213687f1887a789c","/bank-logos/fcmb.svg":"760b7ebeaa69eb8c06feb374cd334caa0ecd658d065efca8b3984b42b6cf9804","/bank-logos/eti.svg":"0775696d0369d16c20fa01c385ae593cccc00a3c6eea94a48d8d805651f2cb69","/bank-logos/accesscorp.svg":"df9846642e174f9d580c3656e5bba8653b4427bc6c151f41f643979cc6830487","/sw.js":"d8df16323f9439af49f133110faec3322afe2bf5300e116c4efb209b18be9bef","/index.html":"d0dd26db6c36238f46044f53d5b2b88627895945b53b97ff49efcfb3542b9d4b","/assets/index-C9OeID4S.css":"feda9156ec4e7b25e3180652e736c7e3c00fbbd0fa56d394bbf603164762aa6c","/assets/index-s6zJ5WsA.js":"456482be3cd28373dacff97bc2db59542a65298a36a90cc3192ed566da9d4782"}}
+[debug] [2026-12-12T14:04:06.603Z] <<< [apiv2][status] POST https://firebasehosting.googleapis.com/v1beta1/projects/swint-2027/sites/swint-2027/versions/aaa9432eab8c7826:populateFiles 200
+[debug] [2026-12-12T14:04:06.604Z] <<< [apiv2][body] POST https://firebasehosting.googleapis.com/v1beta1/projects/swint-2027/sites/swint-2027/versions/aaa9432eab8c7826:populateFiles {"uploadRequiredHashes":["d8df16323f9439af49f133110faec3322afe2bf5300e116c4efb209b18be9bef"],"uploadUrl":"https://upload-firebasehosting.googleapis.com/upload/sites/swint-2027/versions/aaa9432eab8c7826/files"}
+[debug] [2026-12-12T14:04:06.609Z] Checked if tokens are valid: true, expires at: 1797085156448
+[debug] [2026-12-12T14:04:06.609Z] Checked if tokens are valid: true, expires at: 1797085156448
+[debug] [2026-12-12T14:04:06.610Z] >>> [apiv2][query] POST https://upload-firebasehosting.googleapis.com/upload/sites/swint-2027/versions/aaa9432eab8c7826/files/d8df16323f9439af49f133110faec3322afe2bf5300e116c4efb209b18be9bef [none]
+[debug] [2026-12-12T14:04:06.610Z] >>> [apiv2][body] POST https://upload-firebasehosting.googleapis.com/upload/sites/swint-2027/versions/aaa9432eab8c7826/files/d8df16323f9439af49f133110faec3322afe2bf5300e116c4efb209b18be9bef [stream]
+[debug] [2026-12-12T14:04:06.618Z] [hosting][populate queue][FINAL] {"max":905,"min":905,"avg":905,"active":0,"complete":1,"success":1,"errored":0,"retried":0,"total":1,"elapsed":913}
+[debug] [2026-12-12T14:04:06.619Z] [hosting] uploads queued: 1
+[debug] [2026-12-12T14:04:06.625Z] Error: ENOENT: no such file or directory, open 'C:\Users\user\Downloads\Swint-Safe-2026-12-12\Swint-Cline-copy\swint\dist\sw.js'
+[error] 
+[error] Error: An unexpected error has occurred.
