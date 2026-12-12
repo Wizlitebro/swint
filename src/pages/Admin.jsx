@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
+import { signOut } from 'firebase/auth';
+import { auth } from '../firebase';
 import { invokeFunction, sb } from '../supabase';
 import DashShell, { naira } from '../components/DashShell.jsx';
 import { Bars, Candlesticks } from '../components/Charts.jsx';
@@ -7,6 +9,8 @@ import FilePicker from '../components/FilePicker.jsx';
 import InstitutionThemePicker from '../components/InstitutionThemePicker.jsx';
 import { DEFAULT_THEME_ID, themeConfig } from '../lib/themes.ts';
 import SupportInbox from '../components/SupportInbox.jsx';
+import HamburgerMenu from '../components/HamburgerMenu.jsx';
+import Notification from '../components/Notification.jsx';
 
 const rpc = async (name, args) => { const { data, error } = await sb.rpc(name, args); if (error) throw error; return data; };
 const when = (t) => (t ? new Date(t).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' }) : '');
@@ -1278,8 +1282,25 @@ function Lecturers() {
     <ul className="rows">{pending.map((l) => (<li key={l.id}><div><b>{l.full_name}</b><span>{l.email} at {l.school?.short_name}</span></div><button className="btn btn-primary btn-sm" onClick={() => approve(l.id)}>Approve</button></li>))}</ul>);
 }
 
+const ADMIN_SECTIONS = [
+  { key: 'Overview', label: 'Overview', icon: 'fa-chart-pie' },
+  { key: 'Schools', label: 'Schools', icon: 'fa-university' },
+  { key: 'Academic directory', label: 'Academic Directory', icon: 'fa-sitemap' },
+  { key: 'Classes', label: 'Classes / Cohorts', icon: 'fa-users' },
+  { key: 'Payments', label: 'Payments', icon: 'fa-credit-card' },
+  { key: 'Fees', "label": "Swint' Fee", icon: 'fa-percentage' },
+  { key: 'Payment methods', label: 'Payment Methods', icon: 'fa-wallet' },
+  { key: 'Lecturers', label: 'Lecturer Approvals', icon: 'fa-user-check' },
+  { key: 'People', label: 'People Management', icon: 'fa-users-gear' },
+  { key: 'Archived items', label: 'Archived Items', icon: 'fa-folder-archive' },
+  { key: 'Activity cleanup', label: 'Activity Cleanup', icon: 'fa-broom' },
+  { key: 'Support', label: 'Support Inbox', icon: 'fa-message' },
+  { key: 'Site settings', label: 'Site Settings', icon: 'fa-cog' },
+];
+
 export default function Admin() {
   const [tab, setTab] = useState('Overview');
+  const [notification, setNotification] = useState(null);
   const views = {
     Overview,
     Schools,
@@ -1295,19 +1316,56 @@ export default function Admin() {
     Support: () => <SupportInbox adminMode />,
     'Site settings': SiteSettings,
   };
-  const tabs = Object.keys(views);
   const View = views[tab];
-  const adminNavigation = (
-    <nav className="admin-navigation" aria-label="Super Admin sections">
-      <div className="admin-nav-buttons">
-        {tabs.map((name) => (
-          <button key={name} type="button" className="admin-nav-button" aria-current={tab === name ? 'page' : undefined} onClick={() => setTab(name)}>{name}</button>
-        ))}
+
+  const showNotification = (type, message) => {
+    setNotification({ type, message });
+    setTimeout(() => setNotification(null), 5000);
+  };
+
+  const menuItems = ADMIN_SECTIONS.map((section) => (
+    <a
+      key={section.key}
+      href="#"
+      className="menu-item"
+      onClick={(e) => {
+        e.preventDefault();
+        setTab(section.key);
+        showNotification('success', `Switched to ${section.label}`);
+      }}
+    >
+      <i className={`fa-solid ${section.icon} menu-icon`} aria-hidden="true"></i>
+      {section.label}
+    </a>
+  ));
+
+  const hamburgerMenu = (
+    <HamburgerMenu label="Super Admin menu" buttonText="Menu">
+      <div className="hamburger-user">
+        <b>Super Admin</b>
+        <span>Platform administration</span>
       </div>
-    </nav>
+      <div className="menu-items">{menuItems}</div>
+      <div className="menu-items" style={{ marginTop: '1rem', paddingTop: '.5rem', borderTop: '1px solid var(--line)' }}>
+        <a href="/" className="menu-item" onClick={() => setTab('Overview')}>
+          <i className="fa-solid fa-house menu-icon" aria-hidden="true"></i>
+          Public site
+        </a>
+        <button type="button" className="menu-item" onClick={() => signOut(auth)}>
+          <i className="fa-solid fa-sign-out menu-icon" aria-hidden="true"></i>
+          Log out
+        </button>
+      </div>
+    </HamburgerMenu>
   );
+
   return (
-    <DashShell title="Super Admin" sub="The whole platform at a glance. Names stay in Supabase; this view works with IDs and counts." headerNavigation={adminNavigation}>
+    <DashShell
+      title="Super Admin"
+      sub="The whole platform at a glance. Names stay in Supabase; this view works with IDs and counts."
+      headerNavigation={hamburgerMenu}
+      notification={notification}
+    >
       <div className="admin-layout"><div className="admin-content"><View /></div></div>
     </DashShell>
   );

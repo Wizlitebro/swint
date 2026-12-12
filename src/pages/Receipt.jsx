@@ -6,6 +6,7 @@ import { fn, publicFn } from '../api';
 import { naira } from '../components/DashShell.jsx';
 import Logo from '../components/Logo.jsx';
 import { useAuth } from '../auth.jsx';
+import FancySelect from '../components/FancySelect.jsx';
 
 const OFFLINE_RECEIPT_PREFIX = 'swint:offline-receipt:';
 const OFFLINE_RECEIPT_LIMIT = 25;
@@ -27,12 +28,12 @@ function toHexColor(value, fallback = '#120d1d') {
 }
 
 async function qrWithLogo(value) {
-  const width = 320;
+  const width = 400;
   const rawDark = getComputedStyle(document.documentElement).getPropertyValue('--plum');
   const dark = toHexColor(rawDark, '#120d1d');
   const qrData = await QRCode.toDataURL(value, {
     errorCorrectionLevel: 'H',
-    margin: 1,
+    margin: 0,
     width,
     color: { dark, light: '#ffffff' },
   });
@@ -55,12 +56,32 @@ async function qrWithLogo(value) {
   canvas.height = width;
   const context = canvas.getContext('2d');
   if (!context) throw new Error('Could not prepare the branded receipt QR code.');
+  context.fillStyle = '#ffffff';
+  context.fillRect(0, 0, width, width);
   context.drawImage(qrImage, 0, 0, width, width);
+  const pad = width * 0.085;
+  const patternSize = width * 0.14;
+  const innerSize = width * 0.062;
+  context.fillStyle = dark;
+  context.strokeStyle = '#ffffff';
+  context.lineWidth = width * 0.012;
+  const corners = [
+    { x: pad, y: pad },
+    { x: width - pad - patternSize, y: pad },
+    { x: pad, y: width - pad - patternSize },
+  ];
+  for (const { x, y } of corners) {
+    context.strokeRect(x, y, patternSize, patternSize);
+    context.stroke();
+    context.fillRect(x + (patternSize - innerSize) / 2, y + (patternSize - innerSize) / 2, innerSize, innerSize);
+    context.fill();
+  }
+  const logoSize = width * 0.185;
   context.beginPath();
-  context.arc(width / 2, width / 2, 30, 0, Math.PI * 2);
+  context.arc(width / 2, width / 2, logoSize / 2 + width * 0.018, 0, Math.PI * 2);
   context.fillStyle = '#ffffff';
   context.fill();
-  context.drawImage(logo, width / 2 - 22, width / 2 - 22, 44, 44);
+  context.drawImage(logo, width / 2 - logoSize / 2.6, width / 2 - logoSize / 2.6, logoSize / 1.3, logoSize / 1.3);
   return canvas.toDataURL('image/png');
 }
 
@@ -381,11 +402,15 @@ export default function Receipt({ shared = false }) {
 
   return (
     <main className="receipt-page">
-      <div className="receipt-stamp" aria-hidden="true">
-        <span className="receipt-stamp-check">✓</span>
-        <b>VERIFIED</b>
-        <span>SWINT'</span>
-      </div>
+      <header className="receipt-header">
+        <div className="receipt-seal">
+          <div className="seal-circle">
+            <span className="seal-check">✓</span>
+          </div>
+          <h2>Settlement Complete</h2>
+          <p className="receipt-status">Payment confirmed · Verified by {p.provider === 'paystack' ? 'Paystack' : 'OPay'}</p>
+        </div>
+      </header>
       <div className="wrap receipt-page-inner">
         <header className="page-top">
           <Logo />
@@ -402,34 +427,78 @@ export default function Receipt({ shared = false }) {
         )}
         {offlineCacheError && <p className="note" role="status">Could not save an offline copy of this receipt: {offlineCacheError}</p>}
         {shared && <p className="shared-receipt-notice">Shared receipt: anyone with this link can view the full receipt and its live verification QR.</p>}
-        <article className="receipt big">
-          <div className="receipt-heading">
-            <span className="paid">{offlineReceipt ? 'Previously confirmed · offline copy' : 'Payment confirmed'}</span>
-            <h1>Thank you<br />for your payment!</h1>
-          </div>
-          <div className="receipt-verification" role="img" aria-label="Payment verified">
-            <span className="receipt-success-icon" aria-hidden="true">✓</span>
-          </div>
+        <article className="receipt-card">
+          <div className="receipt-card-inner">
+            <div className="receipt-brand">
+              <span className="receipt-type">Swint' Payment Receipt</span>
+              <span className="receipt-id">{p.tx_code}</span>
+            </div>
 
-          <div className="receipt-meta">
-            <div><span>Payment date</span><b>{new Date(p.paid_at).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' })}</b></div>
-            <div><span>Payment method</span><b>{p.provider === 'paystack' ? 'Paystack' : 'OPay'}</b></div>
-          </div>
+            <div className="receipt-item">
+              <div className="item-icon">💳</div>
+              <div className="item-details">
+                <div className="item-title">{p.item?.title}</div>
+                <div className="item-subtitle">{p.item?.course ? `${p.item.course.code} · ${p.item.course.title}` : 'Campus dues payment'}</div>
+              </div>
+              <div className="item-amount">{naira(p.total_kobo)}</div>
+            </div>
 
-          <dl>
-            <div><dt>Item</dt><dd>{p.item?.title}</dd></div>
-            <div><dt>Paid by</dt><dd>{p.payer_name}</dd></div>
-            <div><dt>Paid to</dt><dd>{p.item?.payee_name}</dd></div>
-            {p.item?.course && (
-              <div>
-                <dt>Course / lecturer</dt>
-                <dd>{p.item.course.code}: {p.item.course.title}{p.item.course.lecturer_name ? ` · ${p.item.course.lecturer_name}` : ''}</dd>
+            <div className="receipt-divider"></div>
+
+            <div className="receipt-row">
+              <span className="row-label">Paid by</span>
+              <span className="row-value">{p.payer_name}</span>
+            </div>
+            <div className="receipt-row">
+              <span className="row-label">Paid to</span>
+              <span className="row-value">{p.item?.payee_name}</span>
+            </div>
+            <div className="receipt-row">
+              <span className="row-label">Date</span>
+              <span className="row-value">{new Date(p.paid_at).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' })}</span>
+            </div>
+            <div className="receipt-row">
+              <span className="row-label">Method</span>
+              <span className="row-value">{p.provider === 'paystack' ? 'Paystack' : 'OPay'}</span>
+            </div>
+            {academicPath && (
+              <div className="receipt-row">
+                <span className="row-label">Academic group</span>
+                <span className="row-value">{academicPath}</span>
               </div>
             )}
-            {academicPath && <div><dt>Academic group</dt><dd>{academicPath}</dd></div>}
-            <div>
-              <dt>Transaction ID</dt>
-              <dd className="receipt-reference">
+            {p.item?.course?.lecturer_name && (
+              <div className="receipt-row">
+                <span className="row-label">Lecturer</span>
+                <span className="row-value">{p.item.course.lecturer_name}</span>
+              </div>
+            )}
+
+            <div className="receipt-divider"></div>
+
+            <div className="receipt-total-row">
+              <span className="total-label">Total paid</span>
+              <span className="total-amount">{naira(p.total_kobo)}</span>
+            </div>
+
+            <div className="receipt-qr-section">
+              <div className="qr-with-corners" aria-label="Receipt QR code">
+                {offlineReceipt
+                  ? <div className="qr-img qr-placeholder" role="status">Live QR needs internet</div>
+                  : qr
+                  ? <img className="qr-img" src={qr} alt={`Receipt QR code, valid for ${left} more seconds`} />
+                  : <div className="qr-img qr-placeholder" role="status">{qrBusy ? 'Refreshing code…' : 'QR code unavailable'}</div>}
+              </div>
+              <div className="qr-info">
+                <span className="ring" aria-label={offlineReceipt ? 'Offline receipt copy' : `Refreshes in ${left} seconds`}><b>{offlineReceipt ? '—' : `${left}s`}</b></span>
+                <p className="qr-note">{offlineReceipt ? 'Your transaction reference is available offline. Reconnect to load a live verification code.' : 'Show this live code to verify your payment. It refreshes automatically.'}</p>
+                {!offlineReceipt && err && <button className="btn btn-ghost btn-sm" type="button" onClick={() => setQrRetry((attempt) => attempt + 1)} disabled={qrBusy}>Refresh code</button>}
+              </div>
+            </div>
+
+            <div className="receipt-copy-section">
+              <span className="copy-label">Transaction ID</span>
+              <div className="copy-value">
                 <span className="mono">{p.tx_code}</span>
                 {!shared && (
                   <button className="copy-reference-button" type="button" onClick={copyReference}
@@ -442,53 +511,26 @@ export default function Receipt({ shared = false }) {
                     )}
                   </button>
                 )}
-              </dd>
-            </div>
-          </dl>
-
-          <div className="receipt-total"><span>Total paid</span><b>{naira(p.total_kobo)}</b></div>
-
-          <div className="receipt-qr">
-            <div className="qr-bold-shell" aria-label="Receipt QR code">
-              {offlineReceipt
-                ? <div className="qr-img qr-placeholder" role="status">Live QR needs internet</div>
-                : qr
-                ? <img className="qr-img" src={qr} alt={`Receipt QR code, valid for ${left} more seconds`} />
-                : <div className="qr-img qr-placeholder" role="status">{qrBusy ? 'Refreshing code…' : 'QR code unavailable'}</div>}
-            </div>
-            <div className="receipt-qr-copy">
-              <span className="ring" aria-label={offlineReceipt ? 'Offline receipt copy' : `Refreshes in ${left} seconds`}><b>{offlineReceipt ? '—' : `${left}s`}</b></span>
-              <p>{offlineReceipt ? 'Your transaction reference is available offline. Reconnect to load a live verification code.' : 'Show this live code to verify your payment. It refreshes automatically.'}</p>
-              {!offlineReceipt && err && <button className="btn btn-ghost btn-sm" type="button" onClick={() => setQrRetry((attempt) => attempt + 1)} disabled={qrBusy}>Refresh code</button>}
+              </div>
             </div>
           </div>
-
-          {!shared && (
-            <section className="receipt-share">
-              <p>Anyone with the link can see the full receipt and live QR. The page is marked not to appear in search results.</p>
-              {offlineReceipt && <p className="note">Sharing and disabling public links require an internet connection.</p>}
-              <div className="receipt-share-actions">
-                <button className="btn btn-primary btn-sm" type="button" onClick={shareReceipt} disabled={shareBusy || offlineReceipt}>
-                  {shareBusy ? 'Preparing link…' : 'Share receipt'}
-                </button>
-                <button className="btn btn-ghost btn-sm" type="button" onClick={disableShareLinks} disabled={shareBusy || offlineReceipt}>Disable shared links</button>
-              </div>
-              {shareUrl && (
-                <div className="receipt-share-link">
-                  <label htmlFor="receipt-share-url">Public receipt link</label>
-                  <div><input id="receipt-share-url" className="input" type="url" readOnly value={shareUrl} /><button className="btn btn-ghost btn-sm" type="button" onClick={copyShareLink}>Copy link</button></div>
-                </div>
-              )}
-              {shareMessage && <p className="ok" role="status">{shareMessage}</p>}
-              {shareError && <p className="error" role="alert">{shareError}</p>}
-            </section>
-          )}
-
-          {!offlineReceipt && err && <p className="error" role="alert">{err}</p>}
-          {!shared && <Link to="/student" className="btn btn-primary receipt-dashboard-link">Back to my dashboard</Link>}
         </article>
-        <p className="receipt-back-link"><Link to={shared ? '/' : '/student'}>{shared ? 'Back to Swint' : 'Back to my items'}</Link></p>
+        {!shared && (
+          <section className="receipt-actions">
+            <button className="btn btn-outline" type="button" onClick={() => window.print()}>
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M19 8H5c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2v-6h-2v6h-4v-6h2v6c0 1.1-.9 2-2 2H5c-1.1 0-2-.9-2-2v-6c0-1.1.9-2 2-2h2V2h6v6z" /><path d="M16 14H4v-4h12v4z" /></svg>
+              Print receipt
+            </button>
+            <button className="btn btn-primary" type="button" onClick={shareReceipt} disabled={shareBusy || offlineReceipt}>
+              {shareBusy ? 'Preparing link…' : 'Share receipt'}
+            </button>
+          </section>
+        )}
+
+        {!shared && err && <p className="error" role="alert">{err}</p>}
+        {!shared && <Link to="/student" className="btn btn-primary receipt-dashboard-link mt-4">Back to my dashboard</Link>}
       </div>
+      <p className="receipt-back-link"><Link to={shared ? '/' : '/student'}>{shared ? 'Back to Swint' : 'Back to my items'}</Link></p>
     </main>
   );
 }

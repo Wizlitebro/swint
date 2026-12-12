@@ -5,13 +5,15 @@ import Logo from './Logo.jsx';
 import { Link } from 'react-router-dom';
 import { useSiteSettings } from '../siteSettings.jsx';
 import { ExternalLink, LayoutDashboard, LogOut } from 'lucide-react';
+import Notification from './Notification.jsx';
 
-export default function DashShell({ title, sub, children, headerNavigation }) {
+export default function DashShell({ title, sub, children, headerNavigation, notification }) {
   const { profile } = useAuth();
   const { settings } = useSiteSettings();
-  const receiptBackground = settings.dashboardReceiptBackground !== false;
+  const isStudentOrLecturer = profile.role === 'student' || profile.role === 'lecturer';
+  const receiptBackground = !isStudentOrLecturer && (settings.dashboardReceiptBackground !== false);
   return (
-    <div className={receiptBackground ? 'dashboard-page dashboard-page--receipt' : 'dashboard-page'}>
+    <div className={receiptBackground ? 'dashboard-page dashboard-page--receipt' : 'dashboard-page dashboard-page--white'}>
       <header className={`wrap nav${headerNavigation ? ' nav-with-header-nav' : ''}`}>
         <Logo />
         <nav className="account-nav" aria-label="Account navigation">
@@ -21,7 +23,8 @@ export default function DashShell({ title, sub, children, headerNavigation }) {
         </nav>
         {headerNavigation && <div className="dashboard-header-nav">{headerNavigation}</div>}
       </header>
-      <main className="wrap dash">
+      {notification && <Notification type={notification.type} message={notification.message} />}
+      <main className={`wrap dash ${isStudentOrLecturer ? 'dash--user' : ''}`}>
         <h1>{title}</h1>
         {sub && <p className="sub">{sub}</p>}
         <div className="dashboard-content">{children}</div>
