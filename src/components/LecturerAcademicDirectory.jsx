@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '../auth.jsx';
 import { sb } from '../supabase';
+import ConfirmDialog from './ConfirmDialog.jsx';
 
 export default function LecturerAcademicDirectory() {
   const { profile } = useAuth();
@@ -19,6 +20,7 @@ export default function LecturerAcademicDirectory() {
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [removeTarget, setRemoveTarget] = useState(null);
 
   const loadUnits = useCallback(async () => {
     const { data, error: loadError } = await sb.from('academic_units')
@@ -86,10 +88,20 @@ export default function LecturerAcademicDirectory() {
     }
   };
 
-  const removeEntry = async (table, row) => {
+  const requestRemoveEntry = (table, row) => {
+    setError('');
+    setMessage('');
+    setRemoveTarget({ table, row, step: 1 });
+  };
+
+  const confirmRemoveEntry = async () => {
+    if (!removeTarget) return;
+    if (removeTarget.step === 1) {
+      setRemoveTarget({ ...removeTarget, step: 2 });
+      return;
+    }
+    const { table, row } = removeTarget;
     const label = row.name;
-    if (!window.confirm(`Remove "${label}" from the directory? If it is already used, it will be deactivated so existing student and payment records are preserved.`)) return;
-    if (!window.confirm(`Confirm removal of "${label}". This cannot be undone if the entry has no linked records.`)) return;
     setError('');
     setMessage('');
     setBusy(true);
@@ -102,9 +114,11 @@ export default function LecturerAcademicDirectory() {
       setMessage(result === 'deactivated'
         ? `"${label}" is now inactive. Existing records are preserved.`
         : `"${label}" was permanently deleted because it was not in use.`);
+      setRemoveTarget(null);
       await Promise.all([loadUnits(), loadDepartments(), loadProgrammes(), loadCohorts()]);
     } catch (removeError) {
       setError(`Could not remove "${label}": ${removeError.message}`);
+      setRemoveTarget(null);
     } finally {
       setBusy(false);
     }
@@ -129,7 +143,7 @@ export default function LecturerAcademicDirectory() {
   const entryActions = (table, row, reload) => (
     <span className="academic-directory-actions">
       {row.active
-        ? <button className="linkbtn" type="button" disabled={busy} onClick={() => removeEntry(table, row)}>Delete</button>
+        ? <button className="linkbtn" type="button" disabled={busy} onClick={() => requestRemoveEntry(table, row)}>Delete</button>
         : <button className="linkbtn" type="button" disabled={busy} onClick={() => setActive(table, row, true, reload)}>Reactivate</button>}
       {!row.active && <span className="note">Inactive</span>}
     </span>
@@ -138,7 +152,7 @@ export default function LecturerAcademicDirectory() {
   return (
     <section className="panel academic-directory">
       <h2>Institution academic directory</h2>
-      <p className="note">Manage your institution’s faculties or schools, departments, programmes, and classes/cohorts. Changes are shared with students and other lecturers at this institution. Removing an entry takes two confirmations; linked entries are deactivated to preserve records, while unused entries are permanently deleted.</p>
+      <p className="note">Manage your institution’s faculties or schools, departments, programmes, and classes/cohorts. Changes are shared with students and other lecturers at this institution. Removing an entry takes two confirmation steps; linked entries are deactivated to preserve records, while unused entries are permanently deleted.</p>
       {error && <p className="error" role="alert">{error}</p>}
       {message && <p className="ok" role="status">{message}</p>}
       <form className="inline-form academic-directory-form" onSubmit={(event) => addEntry(
@@ -224,6 +238,19 @@ export default function LecturerAcademicDirectory() {
           </li>
         ))}</ul>
       </>}
+      <ConfirmDialog
+        open={Boolean(removeTarget)}
+        title={removeTarget?.step === 2 ? 'Confirm directory removal' : 'Review directory removal'}
+        message={removeTarget?.step === 2
+          ? `This is the final confirmation to remove "${removeTarget.row.name}". Linked student and payment records will be preserved.`
+          : `Remove "${removeTarget?.row.name}"? If it has linked records, it will be deactivated; if unused, it will be permanently deleted.`}
+        confirmLabel={removeTarget?.step === 2 ? 'Remove entry' : 'Continue'}
+        busyLabel="Removing…"
+        cancelLabel="Keep entry"
+        busy={busy}
+        onConfirm={confirmRemoveEntry}
+        onCancel={() => setRemoveTarget(null)}
+      />
     </section>
   );
 }

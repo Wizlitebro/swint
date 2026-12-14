@@ -1,5 +1,7 @@
 import { Link } from 'react-router-dom';
+import { signOut } from 'firebase/auth';
 import Logo from './Logo.jsx';
+import { auth } from '../firebase';
 import { useSiteSettings } from '../siteSettings.jsx';
 import { useAuth } from '../auth.jsx';
 
@@ -52,7 +54,10 @@ export default function Footer() {
         <nav aria-label="Platform"><h4>Platform</h4>
           <a href="/#how">How payment works</a>
           {ready && user
-            ? <Link to={accountPath}>{accountLabel}</Link>
+            ? <>
+                <Link to={accountPath}>{accountLabel}</Link>
+                <button type="button" className="footer-nav-action" onClick={() => signOut(auth)}>Logout</button>
+              </>
             : <><Link to="/signup">Create an account</Link><Link to="/login">Log in</Link></>}
         </nav>
         <nav aria-label="Support"><h4>Support</h4>

@@ -30,10 +30,14 @@ Deno.serve(async (req) => {
     if (!profile && isSuper) {
       ({ data: profile } = await db.from('profiles').insert({ id: uid, email, full_name: String(payload.name ?? 'Super Admin'), role: 'super_admin', approved: true }).select().single());
     } else if (!profile && body.onboard) {
-      const { role, school_id, academic_unit_id, department_id, programme_id, cohort_id, full_name } = body.onboard;
+      const { role, title, custom_title, school_id, academic_unit_id, department_id, programme_id, cohort_id, full_name, matric_number } = body.onboard;
       if (!['student', 'lecturer'].includes(role)) return json({ error: 'Choose student or lecturer.' }, 400);
       const { data: school } = await db.from('schools').select('id').eq('id', school_id).eq('active', true).maybeSingle();
       if (!school || !String(full_name ?? '').trim()) return json({ error: 'Enter your name and choose your school.' }, 400);
+      const normalizedMatric = role === 'student' ? String(matric_number ?? '').trim() || null : null;
+      if (normalizedMatric && normalizedMatric.length > 64) return json({ error: 'Matric number must be 64 characters or fewer.' }, 400);
+      const profileTitle = String(title === '__other' ? custom_title ?? '' : title ?? '').trim() || null;
+      if (profileTitle && profileTitle.length > 40) return json({ error: 'Titles must be 40 characters or fewer.' }, 400);
       const { data: unit } = await db.from('academic_units').select('id')
         .eq('id', academic_unit_id).eq('school_id', school_id).eq('active', true).maybeSingle();
       if (!unit) return json({ error: 'Choose a faculty or school at your selected institution.' }, 400);
@@ -54,9 +58,10 @@ Deno.serve(async (req) => {
       }
       // Lecturers can collect money, so they wait for Super Admin approval. Students are approved at once.
       ({ data: profile } = await db.from('profiles').insert({
-        id: uid, email, full_name: String(full_name).trim(), role, school_id,
+        id: uid, email, full_name: String(full_name).trim(), title: profileTitle, role, school_id,
         academic_unit_id: unit.id, department_id: department.id,
         programme_id: selectedProgrammeId, cohort_id: selectedCohortId,
+        matric_number: normalizedMatric,
         approved: role === 'student',
       }).select().single());
     } else if (profile && isSuper && profile.role !== 'super_admin') {

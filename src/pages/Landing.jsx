@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { BookOpen, CalendarDays, Check, CircleCheck, Copy, CreditCard, ExternalLink, LayoutDashboard, LogIn, Pause, Play, ReceiptText, ShieldCheck, UserPlus } from 'lucide-react';
+import { ArrowLeft, ArrowRight, BookOpen, CalendarDays, Check, CircleCheck, Copy, CreditCard, ExternalLink, LayoutDashboard, LogIn, Pause, Play, ReceiptText, ShieldCheck, UserPlus } from 'lucide-react';
 import Logo from '../components/Logo.jsx';
 import Footer from '../components/Footer.jsx';
 import HamburgerMenu from '../components/HamburgerMenu.jsx';
@@ -55,6 +55,64 @@ function TickerRow({ names, reverse = false }) {
         ))}
       </div>
     </div>
+  );
+}
+
+function TestimonialStory({ testimonial, index, direction }) {
+  const [phase, setPhase] = useState('card');
+  const [typedQuote, setTypedQuote] = useState('');
+  const quote = testimonial.quote || '';
+
+  useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setPhase('done');
+      setTypedQuote(quote);
+      return undefined;
+    }
+
+    let typingTimer;
+    const nameTimer = window.setTimeout(() => setPhase('name'), 350);
+    const institutionTimer = window.setTimeout(() => setPhase('institution'), 850);
+    const quoteTimer = window.setTimeout(() => {
+      setPhase(quote ? 'typing' : 'done');
+      if (!quote) return;
+      let character = 0;
+      const interval = Math.max(16, Math.min(34, 9000 / quote.length));
+      typingTimer = window.setInterval(() => {
+        character += 1;
+        setTypedQuote(quote.slice(0, character));
+        if (character >= quote.length) {
+          window.clearInterval(typingTimer);
+          setPhase('done');
+        }
+      }, interval);
+    }, 1350);
+
+    return () => {
+      window.clearTimeout(nameTimer);
+      window.clearTimeout(institutionTimer);
+      window.clearTimeout(quoteTimer);
+      window.clearInterval(typingTimer);
+    };
+  }, [testimonial.id, quote]);
+
+  return (
+    <figure className="testimonial-story" data-direction={direction} data-phase={phase}>
+      <div className="testimonial-card">
+        <div className="testimonial-story-label">
+          {(testimonial.role || 'Student').toUpperCase()} STORY {String(index + 1).padStart(2, '0')}
+        </div>
+        <blockquote aria-label={quote}>
+          {(phase === 'typing' || phase === 'done') && `“${typedQuote}${phase === 'done' ? '”' : ''}`}
+          {phase === 'typing' && <span className="testimonial-typing-cursor" aria-hidden="true" />}
+        </blockquote>
+        <div className="testimonial-divider" />
+        <figcaption className="testimonial-attribution">
+          <b className="testimonial-person-name">{testimonial.display_name}</b>
+          <span className="testimonial-institution">{testimonial.institution}</span>
+        </figcaption>
+      </div>
+    </figure>
   );
 }
 
@@ -175,6 +233,8 @@ export default function Landing() {
   const accountLabel = profile?.role === 'super_admin' ? 'Admin portal' : 'My account';
   const [testimonials, setTestimonials] = useState([]);
   const [testimonialsError, setTestimonialsError] = useState('');
+  const [activeTestimonial, setActiveTestimonial] = useState(0);
+  const [testimonialDirection, setTestimonialDirection] = useState('next');
   useEffect(() => {
     let active = true;
     sb.from('site_testimonials')
@@ -199,6 +259,20 @@ export default function Landing() {
       });
     return () => { active = false; };
   }, []);
+
+  useEffect(() => {
+    setActiveTestimonial((index) => Math.min(index, Math.max(testimonials.length - 1, 0)));
+  }, [testimonials.length]);
+
+  const selectTestimonial = (index) => {
+    setTestimonialDirection(index < activeTestimonial ? 'previous' : 'next');
+    setActiveTestimonial(index);
+  };
+  const moveTestimonial = (offset) => {
+    if (!testimonials.length) return;
+    setTestimonialDirection(offset < 0 ? 'previous' : 'next');
+    setActiveTestimonial((index) => (index + offset + testimonials.length) % testimonials.length);
+  };
 
   useEffect(() => {
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || !('IntersectionObserver' in window)) return undefined;
@@ -306,16 +380,38 @@ export default function Landing() {
           <p className="eyebrow">CAMPUS STORIES</p>
           <h2>Real voices. Real campus experiences.</h2>
           {testimonialsError ? <p className="error" role="status">{testimonialsError}</p> : testimonials.length ? (
-            <div className="testimonial-grid">
-              {testimonials.map((testimonial) => (
-                <figure className="testimonial-card" key={testimonial.id}>
-                  <blockquote>“{testimonial.quote}”</blockquote>
-                  <figcaption>
-                    <b>{testimonial.display_name}</b>
-                    <span>{testimonial.role} · {testimonial.institution}</span>
-                  </figcaption>
-                </figure>
-              ))}
+            <div className="testimonial-carousel" aria-label="Campus stories">
+              <div className="testimonial-stage">
+                <TestimonialStory
+                  key={testimonials[activeTestimonial].id}
+                  testimonial={testimonials[activeTestimonial]}
+                  index={activeTestimonial}
+                  direction={testimonialDirection}
+                />
+              </div>
+              <nav className="testimonial-controls" aria-label="Testimonial navigation">
+                <button className="testimonial-arrow" type="button" aria-label="Previous story" onClick={() => moveTestimonial(-1)}>
+                  <ArrowLeft size={18} aria-hidden="true" />
+                </button>
+                <div className="testimonial-pagination" role="group" aria-label="Choose a story">
+                  {testimonials.map((testimonial, index) => (
+                    <button
+                      className={`testimonial-dot${index === activeTestimonial ? ' is-active' : ''}`}
+                      key={testimonial.id}
+                      type="button"
+                      aria-label={`Show story ${index + 1}`}
+                      aria-current={index === activeTestimonial ? 'true' : undefined}
+                      onClick={() => selectTestimonial(index)}
+                    />
+                  ))}
+                  <span className="testimonial-count" aria-live="polite">
+                    {String(activeTestimonial + 1).padStart(2, '0')} / {String(testimonials.length).padStart(2, '0')}
+                  </span>
+                </div>
+                <button className="testimonial-arrow" type="button" aria-label="Next story" onClick={() => moveTestimonial(1)}>
+                  <ArrowRight size={18} aria-hidden="true" />
+                </button>
+              </nav>
             </div>
           ) : (
             <p className="testimonial-empty">We’re building Swint' alongside students and lecturers. Their real stories will appear here when they’re ready to share them.</p>

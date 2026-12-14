@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { BookOpen, CalendarDays, CircleCheck } from 'lucide-react';
 import { naira } from './DashShell.jsx';
 
-export default function ItemList({ items, onClose, onPay, paidIds, empty }) {
+export default function ItemList({ items, onClose, onPay, paidIds, empty, onViewPaid, paymentStats = {}, paymentStatsLoading = false, paymentStatsError = false }) {
   const [activeId, setActiveId] = useState(null);
 
   if (!items.length) return <p className="empty">{empty}</p>;
@@ -54,7 +54,8 @@ export default function ItemList({ items, onClose, onPay, paidIds, empty }) {
                   type="button"
                   className="item-trigger"
                   aria-expanded={isOpen}
-                  onClick={() => toggleCard(i.id)}
+                  aria-label={onViewPaid ? `View paid students for ${i.title}` : undefined}
+                  onClick={() => onViewPaid ? onViewPaid(i) : toggleCard(i.id)}
                 >
                   <b>{i.title}{i.archived_at ? ' · Archived' : ''}</b>
                   <span>Pay {i.payee_name || 'the collector'}{paymentAudience ? ` · ${paymentAudience}` : ''}{i.status === 'closed' ? ' · Closed' : ''}</span>
@@ -71,6 +72,15 @@ export default function ItemList({ items, onClose, onPay, paidIds, empty }) {
             <div className="side">
               <b className="currency">{naira(i.amount_kobo)}</b>
               <div className="side-actions">
+                {onViewPaid && (
+                  <button type="button" className="btn btn-ghost btn-sm item-payment-summary" onClick={() => onViewPaid(i)}>
+                    {paymentStatsError
+                      ? 'Payment summary unavailable'
+                      : paymentStatsLoading
+                      ? 'Loading payments...'
+                      : `${paymentStats[i.id]?.count || 0} paid · ${naira(paymentStats[i.id]?.amount_kobo || 0)} collected`}
+                  </button>
+                )}
                 {onPay && (paid
                   ? <span className="paid-indicator"><CircleCheck size={17} aria-hidden="true" />Paid</span>
                   : !late && <button type="button" className="btn btn-primary btn-sm" onClick={() => onPay(i)}>Pay</button>)}

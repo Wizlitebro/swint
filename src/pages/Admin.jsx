@@ -1,104 +1,395 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { signOut } from 'firebase/auth';
 import { auth } from '../firebase';
 import { invokeFunction, sb } from '../supabase';
-import DashShell, { naira } from '../components/DashShell.jsx';
-import { Bars, Candlesticks } from '../components/Charts.jsx';
+import { naira } from '../components/DashShell.jsx';
+import { CollectionBars } from '../components/Charts.jsx';
 import { DEFAULT_SITE_SETTINGS, THEMES, useSiteSettings } from '../siteSettings.jsx';
 import FilePicker from '../components/FilePicker.jsx';
 import InstitutionThemePicker from '../components/InstitutionThemePicker.jsx';
+import InstitutionAdminInvites from '../components/InstitutionAdminInvites.jsx';
 import { DEFAULT_THEME_ID, themeConfig } from '../lib/themes.ts';
 import SupportInbox from '../components/SupportInbox.jsx';
-import HamburgerMenu from '../components/HamburgerMenu.jsx';
-import Notification from '../components/Notification.jsx';
+import { useAuth } from '../auth.jsx';
+import Logo from '../components/Logo.jsx';
+import { downloadCsv } from '../lib/csv.js';
+import { fetchAllPages } from '../lib/supabasePages.js';
+import { PortalNavigationLoader, usePortalNavigation } from '../components/PortalNavigation.jsx';
+import AlertsBell from '../components/AlertsBell.jsx';
+import SupportAgentButton from '../components/SupportAgentButton.jsx';
+import PaymentProviderLogo from '../components/PaymentProviderLogo.jsx';
+import NairaIcon from '../components/NairaIcon.jsx';
+import PortalAccountFooter from '../components/PortalAccountFooter.jsx';
+import PortalAccountDetails from '../components/PortalAccountDetails.jsx';
+import {
+  Activity, Archive, BarChart3, Bell, BookOpen, Building2, CalendarDays,
+  CheckCircle2, Clock3, CreditCard, Download, ExternalLink, Landmark,
+  LayoutDashboard, Menu, MessageSquare, Network, Percent, RefreshCw, Search, Settings,
+  ShieldAlert, ShieldCheck, UserCheck, Users, Wallet, X,
+} from 'lucide-react';
 
 const rpc = async (name, args) => { const { data, error } = await sb.rpc(name, args); if (error) throw error; return data; };
 const when = (t) => (t ? new Date(t).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' }) : '');
 const Empty = ({ children }) => <p className="empty">{children}</p>;
-const Table = ({ head, children }) => (<div className="tablewrap"><table><thead><tr>{head.map((h) => <th key={h}>{h}</th>)}</tr></thead><tbody>{children}</tbody></table></div>);
+const Table = ({ head, children, className = '' }) => (<div className={`tablewrap ${className}`}><table><thead><tr>{head.map((h) => <th key={h}>{h}</th>)}</tr></thead><tbody>{children}</tbody></table></div>);
+
+async function countPayments(statuses, schoolId) {
+  let query = sb.from('payments').select('id', { count: 'exact', head: true }).in('status', statuses);
+  if (schoolId !== 'all') query = query.eq('school_id', schoolId);
+  const { count, error } = await query;
+  if (error) throw error;
+  return count || 0;
+}
+
+async function countSuccessfulProviderPayments(provider, schoolId) {
+  let query = sb.from('payments').select('id', { count: 'exact', head: true })
+    .eq('status', 'success').eq('provider', provider);
+  if (schoolId !== 'all') query = query.eq('school_id', schoolId);
+  const { count, error } = await query;
+  if (error) throw error;
+  return count || 0;
+}
+
+async function countOpenItems(schoolId) {
+  let query = sb.from('items').select('id', { count: 'exact', head: true }).eq('status', 'open');
+  if (schoolId !== 'all') query = query.eq('school_id', schoolId);
+  const { count, error } = await query;
+  if (error) throw error;
+  return count || 0;
+}
 
 function Overview() {
-  const [o, setO] = useState(null); const [schools, setSchools] = useState([]); const [payments, setPayments] = useState([]);
+  const [base, setBase] = useState(null);
+  const [dashboardData, setDashboardData] = useState(null);
+  const [schools, setSchools] = useState([]);
+  const [schoolId, setSchoolId] = useState('all');
+  const [days, setDays] = useState(30);
+  const [query, setQuery] = useState('');
+  const [status, setStatus] = useState('all');
+  const [itemId, setItemId] = useState('all');
   const [error, setError] = useState('');
+
   useEffect(() => {
     let active = true;
-    const since = new Date();
-    since.setDate(since.getDate() - 14);
     Promise.all([
       rpc('admin_overview'),
       rpc('admin_schools_stats'),
-      sb.from('payments')
-        .select('paid_at,total_kobo')
-        .eq('status', 'success')
-        .gte('paid_at', since.toISOString())
-        .order('paid_at', { ascending: false })
-        .limit(1000),
     ])
-      .then(([overview, schoolRows, paymentResult]) => {
+      .then(([overview, schoolRows]) => {
         if (!active) return;
-        if (paymentResult.error) throw paymentResult.error;
-        setO(overview);
-        setSchools(schoolRows);
-        setPayments((paymentResult.data || []).reverse());
+        setBase(overview);
+        setSchools(schoolRows || []);
       })
       .catch((loadError) => {
-        console.error('Could not load Super Admin analytics:', loadError);
+        console.error('Could not load Super Admin dashboard totals:', loadError);
         if (active) setError(`Could not load Super Admin analytics: ${loadError.message}`);
       });
     return () => { active = false; };
   }, []);
-  if (error) return <p className="error" role="alert">{error}</p>;
-  if (!o) return <p role="status">Loading dashboard analytics...</p>;
-  const tiles = [['Schools', o.schools], ['Students', o.students], ['Lecturers', o.lecturers], ['Paid payments', o.payments], ['Collected', naira(o.volume_kobo)], ["Swint' fees earned", naira(o.fees_kobo)], ['Avg seconds on payment page', o.avg_seconds ?? '-']];
-  const byDay = new Map();
-  payments.forEach((payment) => {
-    if (!payment.paid_at) return;
-    const paidAt = new Date(payment.paid_at);
-    if (Number.isNaN(paidAt.getTime())) return;
-    const day = `${paidAt.getFullYear()}-${String(paidAt.getMonth() + 1).padStart(2, '0')}-${String(paidAt.getDate()).padStart(2, '0')}`;
-    const amount = Number(payment.total_kobo) || 0;
-    const candle = byDay.get(day);
-    if (candle) {
-      candle.high = Math.max(candle.high, amount);
-      candle.low = Math.min(candle.low, amount);
-      candle.close = amount;
-      candle.count += 1;
-    } else {
-      byDay.set(day, { label: day, open: amount, high: amount, low: amount, close: amount, count: 1 });
+
+  useEffect(() => {
+    if (!base) return undefined;
+    let active = true;
+    setDashboardData(null);
+    setError('');
+    const since = new Date();
+    since.setDate(since.getDate() - (days - 1));
+    since.setHours(0, 0, 0, 0);
+    const trendQuery = () => {
+      let request = sb.from('payments').select('paid_at,total_kobo')
+        .eq('status', 'success').gte('paid_at', since.toISOString()).order('paid_at');
+      if (schoolId !== 'all') request = request.eq('school_id', schoolId);
+      return request;
+    };
+    const activityQuery = () => {
+      let request = sb.from('payments')
+        .select('id,item_id,payer_id,status,total_kobo,tx_code,provider,provider_ref,flag,paid_at,created_at,item:items(id,title,deadline)')
+        .order('created_at', { ascending: false }).limit(250);
+      if (schoolId !== 'all') request = request.eq('school_id', schoolId);
+      return request;
+    };
+
+    Promise.all([
+      countOpenItems(schoolId),
+      countPayments(['pending', 'initiated'], schoolId),
+      countPayments(['success'], schoolId),
+      countPayments(['failed'], schoolId),
+      countSuccessfulProviderPayments('paystack', schoolId),
+      countSuccessfulProviderPayments('opay', schoolId),
+      fetchAllPages(trendQuery),
+      activityQuery(),
+    ]).then(([activeItems, pendingCount, paidCount, failedCount, paystackCount, opayCount, payments, activityResult]) => {
+      if (!active) return;
+      if (activityResult.error) throw activityResult.error;
+
+      const byDay = new Map();
+      payments.forEach((payment) => {
+        if (!payment.paid_at) return;
+        const day = new Date(payment.paid_at).toISOString().slice(0, 10);
+        const entry = byDay.get(day) || { amount_kobo: 0, count: 0 };
+        entry.amount_kobo += Number(payment.total_kobo) || 0;
+        entry.count += 1;
+        byDay.set(day, entry);
+      });
+      const trend = Array.from({ length: days }, (_, index) => {
+        const date = new Date();
+        date.setDate(date.getDate() - (days - 1 - index));
+        const label = date.toISOString().slice(0, 10);
+        return {
+          label,
+          shortLabel: new Date(`${label}T12:00:00`).toLocaleDateString('en-NG', { day: 'numeric', month: 'short' }),
+          ...(byDay.get(label) || { amount_kobo: 0, count: 0 }),
+        };
+      });
+      setDashboardData({
+        activeItems,
+        pendingCount,
+        paidCount,
+        failedCount,
+        providerPayments: { paystack: paystackCount, opay: opayCount },
+        trend,
+        activity: activityResult.data || [],
+      });
+    }).catch((loadError) => {
+      console.error('Could not load Super Admin dashboard activity:', loadError);
+      if (active) setError(`Could not load dashboard data: ${loadError.message}`);
+    }).finally(() => {
+      if (active) setDashboardData((current) => current || { failed: true });
+    });
+    return () => { active = false; };
+  }, [base, days, schoolId]);
+
+  const selectedSchool = schools.find((school) => school.id === schoolId);
+  const collectedKobo = selectedSchool ? selectedSchool.volume_kobo : base?.volume_kobo;
+  const paidTotal = selectedSchool ? selectedSchool.payments : base?.payments;
+  const studentTotal = selectedSchool ? selectedSchool.students : base?.students;
+  const filteredActivity = useMemo(() => (dashboardData?.activity || []).filter((payment) => {
+    if (status !== 'all' && payment.status !== status) return false;
+    if (itemId !== 'all' && payment.item_id !== itemId) return false;
+    const text = `${payment.payer_id} ${payment.tx_code} ${payment.provider_ref || ''} ${payment.item?.title || ''}`.toLowerCase();
+    return text.includes(query.trim().toLowerCase());
+  }), [dashboardData, itemId, query, status]);
+  const items = useMemo(() => {
+    const unique = new Map();
+    for (const payment of dashboardData?.activity || []) {
+      if (payment.item_id && payment.item?.title) unique.set(payment.item_id, payment.item.title);
     }
-  });
-  const candles = [...byDay.values()].map((candle) => ({
-    ...candle,
-    shortLabel: new Date(`${candle.label}T12:00:00`).toLocaleDateString('en-NG', { day: '2-digit', month: 'short' }),
-  }));
-  const providers = Object.entries(o.by_provider || {});
+    return [...unique.entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  }, [dashboardData]);
+
+  const exportPayments = () => downloadCsv(
+    'swint-admin-payment-activity.csv',
+    ['Student ID', 'Item', 'Payment Date', 'Amount (NGN)', 'Status', 'Provider', 'Transaction Code', 'Provider Reference', 'Verification Details'],
+    filteredActivity.map((payment) => [
+      payment.payer_id,
+      payment.item?.title,
+      payment.paid_at || payment.created_at,
+      (Number(payment.total_kobo || 0) / 100).toFixed(2),
+      payment.status,
+      payment.provider,
+      payment.tx_code,
+      payment.provider_ref,
+      payment.flag,
+    ]),
+  );
+
+  if (error && !dashboardData) return <p className="error" role="alert">{error}</p>;
+  if (!base) return <p role="status">Loading dashboard analytics...</p>;
+  if (!dashboardData) return <p role="status">Loading dashboard activity...</p>;
+  if (dashboardData.failed) return <p className="error" role="alert">{error || 'Dashboard data could not be loaded.'}</p>;
+
+  const statuses = [
+    { key: 'Paid', count: dashboardData.paidCount, color: '#10a66a' },
+    { key: 'Pending', count: dashboardData.pendingCount, color: '#f0a51b' },
+    { key: 'Failed', count: dashboardData.failedCount, color: '#ef4653' },
+  ];
+  const statusTotal = statuses.reduce((total, entry) => total + entry.count, 0);
+  const providerRows = [
+    { key: 'paystack', label: 'Paystack', count: dashboardData.providerPayments.paystack },
+    { key: 'opay', label: 'OPay', count: dashboardData.providerPayments.opay },
+  ];
+  const providerTotal = providerRows.reduce((total, entry) => total + entry.count, 0);
+  let arcPosition = 0;
+  const arcs = statuses.map((entry) => {
+    const start = arcPosition;
+    arcPosition += statusTotal ? (entry.count / statusTotal) * 100 : 0;
+    return `${entry.color} ${start}% ${arcPosition}%`;
+  }).join(', ');
+  const tiles = [
+    { label: 'Total collected', value: naira(collectedKobo), detail: selectedSchool?.short_name || 'Across all institutions', icon: NairaIcon, tone: 'green' },
+    { label: "Swint' fee revenue", value: naira(Number(base?.fees_kobo || 0)), detail: 'Gross fees on successful payments · all institutions', icon: Percent, tone: 'green' },
+    { label: 'Confirmed payments', value: Number(paidTotal || 0).toLocaleString('en-NG'), detail: `${Number(studentTotal || 0).toLocaleString('en-NG')} student accounts`, icon: CheckCircle2, tone: 'mint' },
+    { label: 'Active items & dues', value: dashboardData.activeItems.toLocaleString('en-NG'), detail: 'Open for payment', icon: BookOpen, tone: 'blue' },
+    { label: 'Pending verifications', value: dashboardData.pendingCount.toLocaleString('en-NG'), detail: 'Initiated or awaiting confirmation', icon: Bell, tone: 'amber' },
+  ];
+  const showError = Boolean(error);
+
+  const pickedStatusTotal = filteredActivity.length;
   return (
     <div className="admin-overview">
-      <div className="tiles">{tiles.map(([l, v], index) => <div key={l} style={{ '--tile-index': index }}><b>{v}</b><span>{l}</span></div>)}</div>
-      {(o.flagged > 0 || o.held_kobo > 0) && <div className="panel warn"><h3>Needs your attention</h3>
-        {o.flagged > 0 && <p>{o.flagged} flagged payment{o.flagged > 1 ? 's' : ''}, see Payments.</p>}
-        {o.held_kobo > 0 && <p><span className="currency">{naira(o.held_kobo)}</span> collected through OPay is waiting to be paid out, see Payments.</p>}</div>}
-      <section className="panel admin-chart-panel">
-        <div className="admin-section-heading">
-          <div><p className="eyebrow">PAYMENT ACTIVITY · LAST 14 DAYS</p><h2>Daily payment values</h2></div>
-          <span className="admin-chart-note">Open · high · low · close</span>
+      <div className="admin-overview-toolbar">
+        <label className="field"><span>Institution</span>
+          <select className="input" value={schoolId} onChange={(event) => setSchoolId(event.target.value)}>
+            <option value="all">All institutions</option>
+            {schools.map((school) => <option key={school.id} value={school.id}>{school.short_name} · {school.name}</option>)}
+          </select>
+        </label>
+        <div className="admin-range-toggle" role="group" aria-label="Collection chart range">
+          {[7, 30, 90].map((range) => (
+            <button type="button" key={range} aria-pressed={days === range} className={days === range ? 'is-selected' : ''} onClick={() => setDays(range)}>
+              {range} days
+            </button>
+          ))}
         </div>
-        <p className="note">Each candle uses the first, highest, lowest and last successful payment amount recorded that day. Showing up to the latest 1,000 payments.</p>
-        <Candlesticks rows={candles} />
-      </section>
-      <div className="admin-overview-lower">
-        <section className="panel">
-          <div className="admin-section-heading"><div><p className="eyebrow">CAMPUS BREAKDOWN</p><h2>Student payers by school</h2></div></div>
-          <Bars rows={schools.map((school) => ({ label: school.short_name, description: school.name, value: Number(school.payers) }))} empty="No payments yet." />
+      </div>
+      {showError && <p className="error" role="alert">{error}</p>}
+      <div className="admin-kpis">{tiles.map(({ label, value, detail, icon: Icon, tone }) => (
+        <article className={`admin-kpi admin-kpi--${tone}`} key={label}>
+          <div className="admin-kpi-heading"><span>{label}</span><i><Icon size={19} aria-hidden="true" /></i></div>
+          <b>{value}</b>
+          <small>{detail}</small>
+        </article>
+      ))}</div>
+      <div className="admin-chart-grid">
+        <section className="admin-surface admin-collection-panel">
+          <div className="admin-panel-heading">
+            <div><span className="admin-overline">COLLECTION ACTIVITY</span><h2>Collection overview</h2></div>
+            <span className="admin-period-chip"><CalendarDays size={14} aria-hidden="true" />Last {days} days</span>
+          </div>
+          <CollectionBars rows={dashboardData.trend} />
         </section>
-        <section className="panel">
-          <div className="admin-section-heading"><div><p className="eyebrow">PAYMENT CHANNELS</p><h2>Payments by method</h2></div></div>
-          {providers.length ? <ul className="provider-summary">{providers.map(([provider, count]) => (
-            <li key={provider}><span>{provider === 'paystack' ? 'Paystack' : provider === 'opay' ? 'OPay' : provider}</span><b>{Number(count).toLocaleString('en-NG')}</b></li>
-          ))}</ul> : <Empty>No payments yet.</Empty>}
+        <section className="admin-surface admin-breakdown-panel">
+          <div className="admin-panel-heading"><div><span className="admin-overline">TRANSACTION STATUS</span><h2>Payment breakdown</h2></div></div>
+          <div className="admin-breakdown-content">
+            <div className="admin-donut" style={{ background: statusTotal ? `conic-gradient(${arcs})` : '#e8edf2' }} role="img" aria-label={`${statusTotal.toLocaleString('en-NG')} payments by status`}>
+              <div><b>{statusTotal.toLocaleString('en-NG')}</b><span>payments</span></div>
+            </div>
+            <ul className="admin-status-legend">{statuses.map((entry) => {
+              const percent = statusTotal ? (entry.count / statusTotal) * 100 : 0;
+              return <li key={entry.key}><i style={{ background: entry.color }} /><span>{entry.key}</span><b>{percent.toFixed(1)}%</b><small>{entry.count.toLocaleString('en-NG')}</small></li>;
+            })}</ul>
+          </div>
+          {!statusTotal && <p className="empty">No payment activity yet.</p>}
         </section>
       </div>
+      <section className="admin-surface admin-provider-panel">
+        <div className="admin-panel-heading">
+          <div><span className="admin-overline">PAYMENT CHANNELS</span><h2>Successful payments by provider</h2></div>
+          <span className="admin-record-count">{providerTotal.toLocaleString('en-NG')} total</span>
+        </div>
+        <div className="admin-provider-grid">
+          {providerRows.map((provider) => {
+            const share = providerTotal ? (provider.count / providerTotal) * 100 : 0;
+            return (
+              <article className={`admin-provider-card admin-provider-card--${provider.key}`} key={provider.key}>
+                <div className="admin-provider-details">
+                  <PaymentProviderLogo provider={provider.key} />
+                  <div><b>{provider.count.toLocaleString('en-NG')}</b><small>successful payments · {share.toFixed(1)}%</small></div>
+                </div>
+                <div className="admin-provider-track" role="img" aria-label={`${provider.label}: ${provider.count.toLocaleString('en-NG')} successful payments`}>
+                  <i style={{ width: `${share}%` }} />
+                </div>
+              </article>
+            );
+          })}
+        </div>
+        {!providerTotal && <p className="empty">No confirmed payments through either provider yet.</p>}
+      </section>
+      <section className="admin-surface admin-activity-panel">
+        <div className="admin-panel-heading admin-activity-heading">
+          <div><span className="admin-overline">IDENTITY-SAFE PAYMENT LOG</span><h2>Student payment activity</h2></div>
+          <span className="admin-record-count">{pickedStatusTotal} shown · latest 250 records</span>
+        </div>
+        <div className="admin-table-toolbar">
+          <label className="admin-search"><Search size={16} aria-hidden="true" /><input className="input" type="search" placeholder="Search student ID, transaction or item" aria-label="Search payments by student ID, transaction or item" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
+          <select className="input" aria-label="Filter payments by item" value={itemId} onChange={(event) => setItemId(event.target.value)}>
+            <option value="all">All items</option>
+            {items.map(([id, title]) => <option key={id} value={id}>{title}</option>)}
+          </select>
+          <select className="input" aria-label="Filter payments by status" value={status} onChange={(event) => setStatus(event.target.value)}>
+            <option value="all">All statuses</option>
+            {['success', 'pending', 'initiated', 'failed'].map((value) => <option key={value} value={value}>{value[0].toUpperCase() + value.slice(1)}</option>)}
+          </select>
+          <button type="button" className="btn btn-primary btn-sm" onClick={exportPayments} disabled={!filteredActivity.length}>
+            <Download size={15} aria-hidden="true" />Export CSV
+          </button>
+        </div>
+        {filteredActivity.length === 0 ? <Empty>{dashboardData.activity.length ? 'No payments match these filters.' : 'No payment activity yet.'}</Empty> : (
+          <div className="tablewrap admin-activity-table">
+            <table>
+              <thead><tr><th>Student ID</th><th>Item / Due</th><th>Amount</th><th>Date</th><th>Status</th><th>Transaction</th></tr></thead>
+              <tbody>{filteredActivity.map((payment) => (
+                <tr key={payment.id}>
+                  <td data-label="Student ID" className="mono admin-payer-id" title={payment.payer_id}>{payment.payer_id}</td>
+                  <td data-label="Item / Due"><b>{payment.item?.title || 'Item unavailable'}</b>{payment.item?.deadline && <small>Due {new Date(payment.item.deadline).toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' })}</small>}</td>
+                  <td data-label="Amount" className="currency">{naira(payment.total_kobo)}</td>
+                  <td data-label="Date">{when(payment.paid_at || payment.created_at)}</td>
+                  <td data-label="Status"><span className={`admin-status-pill admin-status-pill--${payment.status}`}>{payment.status}</span></td>
+                  <td data-label="Transaction" className="mono">{payment.tx_code}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        )}
+        <p className="admin-privacy-note">Payer names and email addresses are intentionally not shown. Student IDs are used for identification.</p>
+      </section>
     </div>
+  );
+}
+
+function PlatformAnalytics() {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const { data: result, error: loadError } = await sb.rpc('admin_platform_analytics');
+      if (loadError) throw loadError;
+      setData(result);
+    } catch (loadError) {
+      setError(`Could not load active-user analytics: ${loadError.message}`);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') load();
+    }, 60000);
+    return () => window.clearInterval(timer);
+  }, [load]);
+
+  if (!data && loading) return <p role="status">Loading platform activity…</p>;
+  return (
+    <div className="platform-analytics">
+      {error && <p className="error" role="alert">{error}</p>}
+      <section className="platform-analytics-summary">
+        <div><Activity size={20} aria-hidden="true" /><span>Active in the last 5 minutes</span><b>{Number(data?.active_total || 0).toLocaleString('en-NG')}</b></div>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={load} disabled={loading}><RefreshCw size={15} aria-hidden="true" />{loading ? 'Refreshing…' : 'Refresh'}</button>
+      </section>
+      <p className="note">Activity is based on signed-in sessions, refreshed every minute. Geographic breakdown uses the institution’s saved state; no precise location is collected.</p>
+      <div className="platform-analytics-grid">
+        <AnalyticsGroup title="By user role" rows={(data?.by_role || []).map((row) => ({ label: row.role.replace('_', ' '), count: row.active }))} />
+        <AnalyticsGroup title="By institution" rows={(data?.by_institution || []).map((row) => ({ label: row.institution, count: row.active }))} />
+        <AnalyticsGroup title="By region" rows={(data?.by_region || []).map((row) => ({ label: row.region, count: row.active }))} />
+      </div>
+    </div>
+  );
+}
+
+function AnalyticsGroup({ title, rows }) {
+  return (
+    <section className="panel platform-analytics-group">
+      <h2>{title}</h2>
+      {!rows.length ? <Empty>No active users in this period.</Empty> : (
+        <ul>{rows.map((row) => <li key={row.label}><span>{row.label}</span><b>{Number(row.count).toLocaleString('en-NG')}</b></li>)}</ul>
+      )}
+    </section>
   );
 }
 
@@ -164,11 +455,11 @@ function Schools() {
           <input className="input" placeholder="State" value={f.state} onChange={(e) => setF({ ...f, state: e.target.value })} />
           <button className="btn btn-primary">Add institution</button>
         </div>
-        <section className="panel institution-theme-form">
-          <h3>Institution registration theme</h3>
+        <details className="panel institution-theme-form">
+          <summary className="institution-theme-toggle">Institution registration theme</summary>
           <p className="note">Students and lecturers at this institution will see this identity after sign-in.</p>
           <InstitutionThemePicker value={f} onChange={(theme) => setF({ ...f, ...theme })} />
-        </section>
+        </details>
       </form>
       {err && <p className="error" role="alert">{err}</p>}
       {message && <p className="ok" role="status">{message}</p>}
@@ -189,7 +480,7 @@ function Schools() {
   );
 }
 
-function AcademicDirectory() {
+export function AcademicDirectory({ fixedSchoolId = '' }) {
   const [schools, setSchools] = useState([]);
   const [schoolId, setSchoolId] = useState('');
   const [units, setUnits] = useState(null);
@@ -209,20 +500,23 @@ function AcademicDirectory() {
 
   useEffect(() => {
     let active = true;
-    sb.from('schools').select('id,name,short_name').eq('active', true).order('name')
+    let query = sb.from('schools').select('id,name,short_name').eq('active', true).order('name');
+    if (fixedSchoolId) query = query.eq('id', fixedSchoolId);
+    query
       .then(({ data, error: loadError }) => {
         if (!active) return;
         if (loadError) setError(`Could not load institutions: ${loadError.message}`);
         else {
           setSchools(data || []);
-          if (data?.length) setSchoolId(data[0].id);
+          if (fixedSchoolId) setSchoolId(fixedSchoolId);
+          else if (data?.length) setSchoolId(data[0].id);
         }
       })
       .catch((loadError) => {
         if (active) setError(`Could not load institutions: ${loadError.message}`);
       });
     return () => { active = false; };
-  }, []);
+  }, [fixedSchoolId]);
 
   const loadUnits = useCallback(async () => {
     if (!schoolId) { setUnits([]); setUnitId(''); return; }
@@ -246,7 +540,7 @@ function AcademicDirectory() {
     if (!unitId) { setDepartments([]); return; }
     setDepartments(null);
     const { data, error: loadError } = await sb.from('departments')
-      .select('id,name').eq('academic_unit_id', unitId).eq('active', true).order('name');
+      .select('id,name,active').eq('academic_unit_id', unitId).order('name');
     if (loadError) {
       setError(`Could not load departments: ${loadError.message}`);
       setDepartments([]);
@@ -384,22 +678,39 @@ function AcademicDirectory() {
     }
   };
 
+  const changeDirectoryStatus = async (table, entry, reload) => {
+    setError('');
+    setMessage('');
+    setBusy(true);
+    try {
+      const { error: updateError } = await sb.from(table)
+        .update({ active: !entry.active }).eq('id', entry.id);
+      if (updateError) throw updateError;
+      setMessage(`${entry.name} ${entry.active ? 'deactivated' : 'reactivated'}.`);
+      await reload();
+    } catch (updateError) {
+      setError(`Could not update ${entry.name}: ${updateError.message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const selectedUnit = units?.find((unit) => unit.id === unitId);
   const selectedDepartment = departments?.find((department) => department.id === departmentId);
   const selectedProgramme = programmes?.find((programme) => programme.id === programmeId);
   return (
     <section className="panel academic-directory">
-      <h2>Institution academic directory</h2>
-      <p className="note">Maintain Institution → Faculty or School → Department → Programme → Class/Cohort. Students select their programme and cohort; lecturers select the target cohort when publishing a course. Use names such as “ND II · 2026/27” for a cohort.</p>
+      <h2>{fixedSchoolId ? 'Academic directory' : 'Institution academic directory'}</h2>
+      <p className="note">Maintain Institution → Faculty or School → Department → Programme → Class/Cohort. Students select their programme and cohort; lecturers select the target cohort when publishing a course. Use names such as “ND II · 2026/27” for a cohort. Entries marked “Test Starter” are editable examples and must be checked against the institution’s real catalogue before production use.</p>
       {error && <p className="error" role="alert">{error}</p>}
       {message && <p className="ok" role="status">{message}</p>}
       {!schools.length ? <Empty>Add an active institution in Schools before creating its academic directory.</Empty> : (
         <>
-          <label className="field"><span>Institution</span>
+          {!fixedSchoolId && <label className="field"><span>Institution</span>
             <select className="input" value={schoolId} onChange={(event) => { setError(''); setMessage(''); setSchoolId(event.target.value); setUnitId(''); setDepartmentId(''); setProgrammeId(''); }}>
               {schools.map((school) => <option key={school.id} value={school.id}>{school.short_name} — {school.name}</option>)}
             </select>
-          </label>
+          </label>}
           <form className="inline-form academic-directory-form" onSubmit={addUnit}>
             <input className="input" placeholder="Faculty or school name" value={unitForm.name} onChange={(event) => setUnitForm({ ...unitForm, name: event.target.value })} required />
             <select className="input" aria-label="Unit type" value={unitForm.unit_type} onChange={(event) => setUnitForm({ ...unitForm, unit_type: event.target.value })}>
@@ -408,11 +719,12 @@ function AcademicDirectory() {
             <button className="btn btn-primary" disabled={busy || !schoolId}>Add unit</button>
           </form>
           {units === null ? <p role="status">Loading faculties and schools...</p> : units.length === 0 ? <Empty>No faculties or schools have been added for this institution.</Empty> : (
-            <Table head={['Faculty / school', 'Type', 'Status']}>
+            <Table head={['Faculty / school', 'Type', 'Status', '']}>
               {units.map((unit) => <tr key={unit.id}>
                 <td><button className="linkbtn" type="button" onClick={() => { setError(''); setUnitId(unit.id); setDepartmentId(''); setProgrammeId(''); }}>{unit.name}</button></td>
                 <td>{unit.unit_type === 'faculty' ? 'Faculty' : 'School'}</td>
                 <td>{unit.active ? 'Active' : 'Inactive'}</td>
+                <td><button className="btn btn-ghost btn-sm" type="button" disabled={busy} onClick={() => changeDirectoryStatus('academic_units', unit, loadUnits)}>{unit.active ? 'Deactivate' : 'Reactivate'}</button></td>
               </tr>)}
             </Table>
           )}
@@ -424,7 +736,7 @@ function AcademicDirectory() {
                 <button className="btn btn-primary" disabled={busy}>Add department</button>
               </form>
               {departments === null ? <p role="status">Loading departments...</p> : departments.length === 0 ? <Empty>No departments have been added under this unit.</Empty> : (
-                <ul className="rows">{departments.map((department) => <li key={department.id}><button className="linkbtn" type="button" onClick={() => { setDepartmentId(department.id); setProgrammeId(''); }}>{department.name}</button></li>)}</ul>
+                <ul className="rows">{departments.map((department) => <li key={department.id}><span><button className="linkbtn" type="button" onClick={() => { setDepartmentId(department.id); setProgrammeId(''); }}>{department.name}</button><small>{department.active ? 'Active' : 'Inactive'}</small></span><button className="btn btn-ghost btn-sm" type="button" disabled={busy} onClick={() => changeDirectoryStatus('departments', department, loadDepartments)}>{department.active ? 'Deactivate' : 'Reactivate'}</button></li>)}</ul>
               )}
             </>
           )}
@@ -436,7 +748,7 @@ function AcademicDirectory() {
                 <button className="btn btn-primary" disabled={busy}>Add programme</button>
               </form>
               {programmes === null ? <p role="status">Loading programmes...</p> : programmes.length === 0 ? <Empty>No programmes have been added under this department.</Empty> : (
-                <ul className="rows">{programmes.map((programme) => <li key={programme.id}><button className="linkbtn" type="button" onClick={() => setProgrammeId(programme.id)}>{programme.name}</button></li>)}</ul>
+                <ul className="rows">{programmes.map((programme) => <li key={programme.id}><span><button className="linkbtn" type="button" onClick={() => setProgrammeId(programme.id)}>{programme.name}</button><small>{programme.active ? 'Active' : 'Inactive'}</small></span><button className="btn btn-ghost btn-sm" type="button" disabled={busy} onClick={() => changeDirectoryStatus('academic_programmes', programme, loadProgrammes)}>{programme.active ? 'Deactivate' : 'Reactivate'}</button></li>)}</ul>
               )}
             </>
           )}
@@ -448,7 +760,7 @@ function AcademicDirectory() {
                 <button className="btn btn-primary" disabled={busy}>Add class / cohort</button>
               </form>
               {cohorts === null ? <p role="status">Loading classes and cohorts...</p> : cohorts.length === 0 ? <Empty>No classes or cohorts have been added under this programme.</Empty> : (
-                <ul className="rows">{cohorts.map((cohort) => <li key={cohort.id}>{cohort.name}</li>)}</ul>
+                <ul className="rows">{cohorts.map((cohort) => <li key={cohort.id}><span>{cohort.name}<small>{cohort.active ? 'Active' : 'Inactive'}</small></span><button className="btn btn-ghost btn-sm" type="button" disabled={busy} onClick={() => changeDirectoryStatus('academic_cohorts', cohort, loadCohorts)}>{cohort.active ? 'Deactivate' : 'Reactivate'}</button></li>)}</ul>
               )}
             </>
           )}
@@ -480,14 +792,14 @@ function Payments() {
   return (
     <>
       <h2>Flagged payments</h2>
-      {flagged.length === 0 ? <Empty>Nothing flagged.</Empty> : <Table head={['Transaction', 'Reason', 'Method', 'Amount', 'Payer ID']}>{flagged.map((p) => <tr key={p.tx_code}><td className="mono">{p.tx_code}</td><td>{FLAG[p.flag] || p.flag}</td><td>{p.provider}</td><td className="currency">{naira(p.total_kobo)}</td><td className="mono">{p.payer_id}</td></tr>)}</Table>}
+      {flagged.length === 0 ? <Empty>Nothing flagged.</Empty> : <Table head={['Transaction', 'Reason', 'Method', 'Amount', 'Payer ID']}>{flagged.map((p) => <tr key={p.tx_code}><td className="mono">{p.tx_code}</td><td>{FLAG[p.flag] || p.flag}</td><td><PaymentProviderLogo provider={p.provider} className="payment-provider-logo--compact" /></td><td className="currency">{naira(p.total_kobo)}</td><td className="mono">{p.payer_id}</td></tr>)}</Table>}
       <h2>OPay money waiting to be paid out</h2>
       {held.length === 0 ? <Empty>Nothing waiting.</Empty> : <Table head={['Collector ID', 'Payments', 'You owe them', '']}>{held.map((h) => (
         <tr key={h.payee_id}><td className="mono">{h.payee_id}</td><td>{h.payments}</td><td><b className="currency">{naira(h.owed_kobo)}</b></td>
           <td>{confirm === h.payee_id ? <><button className="btn btn-primary btn-sm" onClick={() => settle(h.payee_id)}>Yes, I paid them</button> <button className="linkbtn" onClick={() => setConfirm('')}>Cancel</button></> : <button className="btn btn-ghost btn-sm" onClick={() => setConfirm(h.payee_id)}>Mark as paid out</button>}</td></tr>))}</Table>}
       <h2>Latest payments</h2>
       {log === null ? <p>Loading...</p> : log.length === 0 ? <Empty>No payments yet.</Empty> : <Table head={['Transaction', 'Paid', 'Payer ID', 'Paid to (ID)', 'Method', 'Amount', 'Fee', 'Seconds on page']}>{log.map((p) => (
-        <tr key={p.tx_code}><td className="mono">{p.tx_code}</td><td>{when(p.paid_at)}</td><td className="mono">{p.payer_id}</td><td className="mono">{p.payee_id}</td><td>{p.provider}</td><td className="currency">{naira(p.total_kobo)}</td><td className="currency">{naira(p.fee_kobo)}</td><td>{p.seconds_on_gateway ?? '-'}</td></tr>))}</Table>}
+        <tr key={p.tx_code}><td className="mono">{p.tx_code}</td><td>{when(p.paid_at)}</td><td className="mono">{p.payer_id}</td><td className="mono">{p.payee_id}</td><td><PaymentProviderLogo provider={p.provider} className="payment-provider-logo--compact" /></td><td className="currency">{naira(p.total_kobo)}</td><td className="currency">{naira(p.fee_kobo)}</td><td>{p.seconds_on_gateway ?? '-'}</td></tr>))}</Table>}
     </>
   );
 }
@@ -557,7 +869,7 @@ function PaymentMethods() {
           <h3>Paystack</h3>
           <p>Available for new payments. Paystack subaccounts route each payment to the selected collector.</p>
         </div>
-        <img className="provider-logo-small" src="/bank-logos/paystack.svg" alt="Paystack" />
+        <PaymentProviderLogo provider="paystack" />
       </div>
       <div className="switch-row">
         <div>
@@ -1040,13 +1352,13 @@ function UserManagement() {
       {error && <p className="error" role="alert">{error}</p>}
       {message && <p className="ok" role="status">{message}</p>}
       {people === null ? <p role="status">Loading accounts...</p> : people.length === 0 ? <Empty>No student or lecturer accounts were found.</Empty> : (
-        <Table head={['Person', 'Institution', 'Access', 'Lecturer institution management', 'Permanent deletion']}>
+        <Table className="people-management-table" head={['Person', 'Institution', 'Access', 'Lecturer institution management', 'Permanent deletion']}>
           {people.map((person) => (
             <tr key={person.id}>
-              <td><b>{person.full_name}</b><br /><small>{person.email}</small><br /><small>{person.role}{person.role === 'lecturer' && !person.approved ? ' · awaiting approval' : ''}</small></td>
-              <td>{person.school?.short_name || 'No institution'}<br /><small>{person.school?.name}</small></td>
-              <td><button className={`btn btn-sm ${person.disabled_at ? 'btn-ghost' : 'btn-primary'}`} disabled={busy === person.id} onClick={() => toggleAccount(person)}>{person.disabled_at ? 'Enable access' : 'Disable access'}</button></td>
-              <td>{person.role !== 'lecturer' ? '—' : (
+              <td data-label="Person"><div><b>{person.full_name}</b><br /><small>{person.email}</small><br /><small>{person.role}{person.role === 'lecturer' && !person.approved ? ' · awaiting approval' : ''}</small></div></td>
+              <td data-label="Institution"><div>{person.school?.short_name || 'No institution'}<br /><small>{person.school?.name}</small></div></td>
+              <td data-label="Access"><button className={`btn btn-sm ${person.disabled_at ? 'btn-ghost' : 'btn-primary'} people-action-button`} disabled={busy === person.id} onClick={() => toggleAccount(person)}>{person.disabled_at ? 'Enable access' : 'Disable access'}</button></td>
+              <td data-label="Lecturer institution management">{person.role !== 'lecturer' ? '—' : (
                 <div className="stack">
                   <select className="input" aria-label={`Institution for ${person.full_name}`} value={schoolChoices[person.id] || ''} onChange={(event) => setSchoolChoices({ ...schoolChoices, [person.id]: event.target.value })}>
                     {schools.map((school) => <option key={school.id} value={school.id}>{school.short_name} — {school.name}</option>)}
@@ -1055,7 +1367,7 @@ function UserManagement() {
                   <button className="btn btn-ghost btn-sm" disabled={busy === person.id || !schoolChoices[person.id] || schoolChoices[person.id] === person.school_id} onClick={() => moveLecturer(person)}>Update institution</button>
                 </div>
               )}</td>
-              <td><button className="btn btn-ghost btn-sm danger-button" disabled={Boolean(busy)} onClick={() => permanentlyDeleteAccount(person)}>{busy === person.id ? 'Deleting...' : 'Permanently delete'}</button></td>
+              <td data-label="Permanent deletion"><button className="btn btn-ghost btn-sm danger-button people-action-button" disabled={Boolean(busy)} onClick={() => permanentlyDeleteAccount(person)}>{busy === person.id ? 'Deleting...' : 'Permanently delete'}</button></td>
             </tr>
           ))}
         </Table>
@@ -1211,6 +1523,10 @@ function ActivityCleanup() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [resetConfirmation, setResetConfirmation] = useState('');
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetError, setResetError] = useState('');
+  const [resetMessage, setResetMessage] = useState('');
 
   const wipe = async (event) => {
     event.preventDefault();
@@ -1252,6 +1568,31 @@ function ActivityCleanup() {
     }
   };
 
+  const resetTestingData = async (event) => {
+    event.preventDefault();
+    setResetError('');
+    setResetMessage('');
+    if (resetConfirmation !== 'RESET SWINT TEST DATA') {
+      setResetError('Type RESET SWINT TEST DATA exactly to continue.');
+      return;
+    }
+
+    setResetBusy(true);
+    try {
+      const result = await invokeFunction('admin-reset-testing-data', {
+        confirmation: resetConfirmation,
+      });
+      setResetMessage(
+        `Reset complete: ${Number(result.firebase_accounts_deleted) || 0} Firebase accounts, ${Number(result.profiles_deleted) || 0} Swint profiles, ${Number(result.payments_deleted) || 0} payments, ${Number(result.items_deleted) || 0} items, ${Number(result.courses_deleted) || 0} courses, and ${Number(result.support_requests_deleted) || 0} support requests removed. The 30-institution test catalog was restored.${result.image_cleanup_warning ? ` ${result.image_cleanup_warning}` : ''}`,
+      );
+      setResetConfirmation('');
+    } catch (resetError) {
+      setResetError(`Could not reset test data: ${resetError.message}`);
+    } finally {
+      setResetBusy(false);
+    }
+  };
+
   return (
     <section className="panel danger-zone activity-cleanup">
       <h2>Clear test activity</h2>
@@ -1268,105 +1609,417 @@ function ActivityCleanup() {
       </form>
       {error && <p className="error" role="alert">{error}</p>}
       {message && <p className="ok" role="status">{message}</p>}
+      <div className="activity-cleanup-reset">
+        <h3>Reset the entire test environment</h3>
+        <p className="note">This permanently deletes every non-Super-Admin Firebase account and Swint profile, all payments and activity, and the current academic directory. It keeps all Super Admin accounts, institutions, site settings, and testimonials, then restores editable test-starter faculties, departments, programmes, and cohorts for 20 universities and 10 polytechnics. Paystack, OPay, and bank records are not reversed or deleted. The Supabase Edge Function needs Firebase service-account credentials (`FIREBASE_SERVICE_ACCOUNT_JSON`, or `FIREBASE_SERVICE_ACCOUNT_EMAIL` plus `FIREBASE_SERVICE_ACCOUNT_PRIVATE_KEY`); keep them server-side, never in the client app.</p>
+        <form className="activity-cleanup-form" onSubmit={resetTestingData}>
+          <label className="field" htmlFor="full-test-reset-confirmation">
+            <span>Type RESET SWINT TEST DATA to confirm</span>
+            <input id="full-test-reset-confirmation" className="input" type="text" autoComplete="off" value={resetConfirmation} onChange={(event) => setResetConfirmation(event.target.value)} required />
+          </label>
+          <button className="btn btn-primary danger-button" type="submit" disabled={resetBusy || resetConfirmation !== 'RESET SWINT TEST DATA'}>
+            {resetBusy ? 'Resetting test environment...' : 'Reset all test data'}
+          </button>
+        </form>
+        {resetError && <p className="error" role="alert">{resetError}</p>}
+        {resetMessage && <p className="ok" role="status">{resetMessage}</p>}
+      </div>
     </section>
   );
 }
 
-function Lecturers() {
+export function LecturerApprovals({ fixedSchoolId = '' }) {
   const [pending, setPending] = useState(null);
-  const load = useCallback(() => sb.from('profiles').select('id,full_name,email,school:schools(short_name)').eq('role', 'lecturer').eq('approved', false).then(({ data }) => setPending(data || [])), []);
+  const [error, setError] = useState('');
+  const load = useCallback(async () => {
+    setError('');
+    let query = sb.from('profiles').select('id,full_name,email,school:schools(short_name)')
+      .eq('role', 'lecturer').eq('approved', false).is('disabled_at', null);
+    if (fixedSchoolId) query = query.eq('school_id', fixedSchoolId);
+    const { data, error: loadError } = await query;
+    if (loadError) {
+      setError(`Could not load lecturer approvals: ${loadError.message}`);
+      setPending([]);
+    } else setPending(data || []);
+  }, [fixedSchoolId]);
   useEffect(() => { load(); }, [load]);
-  const approve = async (id) => { await sb.from('profiles').update({ approved: true }).eq('id', id); load(); };
+  const approve = async (id) => {
+    setError('');
+    const { error: approvalError } = fixedSchoolId
+      ? await sb.rpc('institution_admin_set_lecturer_approval', { p_profile_id: id, p_approved: true })
+      : await sb.from('profiles').update({ approved: true }).eq('id', id);
+    if (approvalError) setError(`Could not approve this lecturer: ${approvalError.message}`);
+    else await load();
+  };
   if (!pending) return <p>Loading...</p>;
-  return pending.length === 0 ? <Empty>No lecturers are waiting for approval.</Empty> : (
-    <ul className="rows">{pending.map((l) => (<li key={l.id}><div><b>{l.full_name}</b><span>{l.email} at {l.school?.short_name}</span></div><button className="btn btn-primary btn-sm" onClick={() => approve(l.id)}>Approve</button></li>))}</ul>);
+  return <section className="panel institution-lecturer-approvals">
+    <h2>Lecturer approvals</h2>
+    <p className="note">Review lecturer accounts assigned to your institution before they can publish payment items.</p>
+    {error && <p className="error" role="alert">{error}</p>}
+    {pending.length === 0 ? <Empty>No lecturers are waiting for approval.</Empty> : (
+      <ul className="rows">{pending.map((l) => (<li key={l.id}><div><b>{l.full_name}</b><span>{l.email}{!fixedSchoolId && ` at ${l.school?.short_name}`}</span></div><button className="btn btn-primary btn-sm" onClick={() => approve(l.id)}>Approve</button></li>))}</ul>
+    )}
+  </section>;
+}
+
+function AdminAlerts({ onNavigate }) {
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [counts, setCounts] = useState(null);
+  const [refreshedAt, setRefreshedAt] = useState(null);
+  const rootRef = useRef(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const [pendingPayments, flaggedPayments, pendingLecturers, openSupport, heldPayouts] = await Promise.all([
+        sb.from('payments').select('id', { count: 'exact', head: true }).in('status', ['pending', 'initiated']),
+        sb.from('payments').select('id', { count: 'exact', head: true }).not('flag', 'is', null),
+        sb.from('profiles').select('id', { count: 'exact', head: true }).eq('role', 'lecturer').eq('approved', false),
+        sb.from('support_requests').select('id', { count: 'exact', head: true }).eq('status', 'open'),
+        rpc('admin_held'),
+      ]);
+      const failedQuery = [pendingPayments, flaggedPayments, pendingLecturers, openSupport].find((result) => result.error);
+      if (failedQuery) throw failedQuery.error;
+      setCounts({
+        pendingPayments: pendingPayments.count || 0,
+        flaggedPayments: flaggedPayments.count || 0,
+        pendingLecturers: pendingLecturers.count || 0,
+        openSupport: openSupport.count || 0,
+        heldPayouts: heldPayouts.length,
+      });
+      setRefreshedAt(new Date());
+    } catch (loadError) {
+      setError(`Could not load alerts: ${loadError.message}`);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+    const timer = window.setInterval(load, 60000);
+    return () => window.clearInterval(timer);
+  }, [load]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const closeOutside = (event) => {
+      if (!rootRef.current?.contains(event.target)) setOpen(false);
+    };
+    const closeOnEscape = (event) => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('pointerdown', closeOutside);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [open]);
+
+  const alertItems = counts ? [
+    { label: 'Payments awaiting confirmation', count: counts.pendingPayments, detail: 'Pending or initiated transactions', tab: 'Payments', icon: Clock3 },
+    { label: 'Flagged payments', count: counts.flaggedPayments, detail: 'Require review', tab: 'Payments', icon: ShieldAlert },
+    { label: 'Lecturer approvals', count: counts.pendingLecturers, detail: 'Accounts waiting for approval', tab: 'Lecturers', icon: UserCheck },
+    { label: 'Open support requests', count: counts.openSupport, detail: 'Need an administrator response', tab: 'Support', icon: MessageSquare },
+    { label: 'OPay payouts', count: counts.heldPayouts, detail: 'Held payments awaiting payout', tab: 'Payments', icon: Wallet },
+  ].filter((item) => item.count > 0) : [];
+  const total = alertItems.reduce((sum, item) => sum + item.count, 0);
+
+  return (
+    <div className="admin-alerts" ref={rootRef}>
+      <button
+        type="button"
+        className="admin-alert-trigger"
+        aria-label={total ? `Open alerts, ${total} items need attention` : 'Open alerts'}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <Bell size={18} aria-hidden="true" />
+        <span>Operations</span>
+        {total > 0 && <b className="admin-alert-count">{total > 99 ? '99+' : total}</b>}
+      </button>
+      {open && (
+        <section className="admin-alert-popover" role="dialog" aria-label="Operational alerts">
+          <div className="admin-alert-heading">
+            <div><h2>Operations</h2><small>{refreshedAt ? `Updated ${refreshedAt.toLocaleTimeString('en-NG', { hour: 'numeric', minute: '2-digit' })}` : 'Checking platform activity'}</small></div>
+            <button type="button" className="admin-alert-refresh" aria-label="Refresh alerts" onClick={load} disabled={loading}>
+              <RefreshCw size={16} aria-hidden="true" className={loading ? 'is-spinning' : ''} />
+            </button>
+            <button type="button" className="admin-alert-refresh" aria-label="Close operations" onClick={() => setOpen(false)}>
+              <X size={16} aria-hidden="true" />
+            </button>
+          </div>
+          {error ? <p className="error" role="alert">{error}</p> : loading && !counts ? (
+            <p className="admin-alert-empty" role="status">Loading alerts...</p>
+          ) : alertItems.length ? (
+            <div className="admin-alert-list">
+              {alertItems.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button type="button" className="admin-alert-item" key={item.label} onClick={() => { onNavigate(item.tab); setOpen(false); }}>
+                    <Icon size={18} aria-hidden="true" />
+                    <span><b>{item.label}</b><small>{item.detail}</small></span>
+                    <strong>{item.count.toLocaleString('en-NG')}</strong>
+                  </button>
+                );
+              })}
+            </div>
+          ) : <p className="admin-alert-empty">No outstanding alerts.</p>}
+        </section>
+      )}
+    </div>
+  );
+}
+
+function CourseRepDues() {
+  const [rows, setRows] = useState(null);
+  const [profiles, setProfiles] = useState({});
+  const [notes, setNotes] = useState({});
+  const [filter, setFilter] = useState('pending');
+  const [query, setQuery] = useState('');
+  const [busyId, setBusyId] = useState('');
+  const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState('');
+  const [message, setMessage] = useState('');
+
+  const load = useCallback(async () => {
+    setRows(null);
+    setLoadError('');
+    setError('');
+    try {
+      const requests = await fetchAllPages(() => sb.from('items')
+        .select('id,title,description,amount_kobo,status,deadline,created_at,rep_approval_status,rep_reviewed_at,rep_review_note,rep_reviewed_by,created_by,course_id,school_id,programme_id,cohort_id,course:courses(code,title,lecturer_name),school:schools(name,short_name),programme:academic_programmes(name),cohort:academic_cohorts(name)')
+        .not('rep_approval_status', 'is', null)
+        .order('created_at', { ascending: false }));
+      const profileIds = [...new Set(requests.flatMap((request) => [request.created_by, request.rep_reviewed_by]).filter(Boolean))];
+      let profileMap = {};
+      if (profileIds.length) {
+        const people = await fetchAllPages(() => sb.from('profiles').select('id,full_name,email').in('id', profileIds));
+        profileMap = Object.fromEntries(people.map((person) => [person.id, person]));
+      }
+      setProfiles(profileMap);
+      setRows(requests);
+    } catch (requestError) {
+      setLoadError(`Could not load course-rep dues requests: ${requestError.message}`);
+      setRows([]);
+    }
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  const review = async (item, decision) => {
+    const note = (notes[item.id] || '').trim();
+    if (decision === 'reject' && note.length < 5) {
+      setError('Enter at least 5 characters explaining why this request is being rejected.');
+      return;
+    }
+    setBusyId(item.id);
+    setError('');
+    setMessage('');
+    try {
+      const { error: reviewError } = await sb.rpc('review_course_rep_dues', {
+        p_item_id: item.id,
+        p_decision: decision,
+        p_note: note || null,
+      });
+      if (reviewError) throw reviewError;
+      setMessage(decision === 'approve' ? 'Dues request approved and published to its cohort.' : 'Dues request rejected. The review note is visible in the rep dashboard.');
+      await load();
+    } catch (reviewError) {
+      setError(`Could not ${decision} this request: ${reviewError.message}`);
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const pendingCount = (rows || []).filter((row) => row.rep_approval_status === 'pending').length;
+  const visibleRows = (rows || []).filter((row) => {
+    if (filter !== 'all' && row.rep_approval_status !== filter) return false;
+    const text = [
+      row.title, row.description, row.course?.code, row.course?.title,
+      row.school?.name, row.school?.short_name, row.programme?.name, row.cohort?.name,
+      profiles[row.created_by]?.full_name, profiles[row.created_by]?.email,
+    ].filter(Boolean).join(' ').toLowerCase();
+    return text.includes(query.trim().toLowerCase());
+  });
+
+  return (
+    <div className="admin-rep-dues">
+      <div className="admin-rep-dues-summary">
+        <div><span>Awaiting review</span><b>{rows === null ? '—' : pendingCount.toLocaleString('en-NG')}</b></div>
+        <div><span>All requests</span><b>{rows === null ? '—' : rows.length.toLocaleString('en-NG')}</b></div>
+        <p>Every request remains closed until a Super Admin approves it. Approved funds are routed to the appointed course rep.</p>
+      </div>
+      <div className="admin-rep-dues-toolbar">
+        <input className="input" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search rep, course, school or reason" aria-label="Search course-rep dues requests" />
+        <select className="input" value={filter} onChange={(event) => setFilter(event.target.value)} aria-label="Filter course-rep dues requests">
+          <option value="pending">Awaiting review</option>
+          <option value="approved">Approved</option>
+          <option value="rejected">Rejected</option>
+          <option value="all">All requests</option>
+        </select>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={load} disabled={rows === null}>Refresh</button>
+      </div>
+      {loadError && <p className="error" role="alert">{loadError}</p>}
+      {error && <p className="error" role="alert">{error}</p>}
+      {message && <p className="ok" role="status">{message}</p>}
+      {rows === null ? <p role="status">Loading course-rep dues requests…</p> : loadError ? null : visibleRows.length === 0 ? (
+        <p className="empty">{rows.length ? 'No requests match this filter.' : 'No course-rep dues requests have been submitted.'}</p>
+      ) : (
+        <ul className="admin-rep-dues-list">
+          {visibleRows.map((item) => {
+            const rep = profiles[item.created_by];
+            const reviewer = profiles[item.rep_reviewed_by];
+            return (
+              <li key={item.id}>
+                <div className="admin-rep-dues-heading">
+                  <div><span className={`admin-rep-dues-status is-${item.rep_approval_status}`}>{item.rep_approval_status === 'pending' ? 'Awaiting review' : item.rep_approval_status}</span><h2>{item.title}</h2></div>
+                  <strong>{naira(item.amount_kobo)}</strong>
+                </div>
+                <p className="admin-rep-dues-reason">{item.description}</p>
+                <div className="admin-rep-dues-meta">
+                  <span><b>Course</b>{[item.course?.code, item.course?.title].filter(Boolean).join(' · ') || 'Unavailable'}</span>
+                  <span><b>Programme / cohort</b>{[item.programme?.name, item.cohort?.name].filter(Boolean).join(' · ') || 'Unavailable'}</span>
+                  <span><b>Institution</b>{item.school?.short_name || item.school?.name || 'Unavailable'}</span>
+                  <span><b>Submitted by</b>{rep?.full_name || rep?.email || 'Course rep'}{rep?.email && rep.full_name ? ` · ${rep.email}` : ''}</span>
+                  <span><b>Submitted</b>{when(item.created_at)}</span>
+                  {item.rep_reviewed_at && <span><b>Reviewed</b>{when(item.rep_reviewed_at)}{reviewer?.full_name ? ` · ${reviewer.full_name}` : ''}</span>}
+                </div>
+                {item.rep_review_note && <p className="admin-rep-dues-review-note"><b>Review note:</b> {item.rep_review_note}</p>}
+                {item.rep_approval_status === 'pending' && (
+                  <div className="admin-rep-dues-actions">
+                    <label className="field"><span>Rejection note <small>(required to reject)</small></span><textarea className="input" rows={2} maxLength={500} value={notes[item.id] || ''} onChange={(event) => setNotes({ ...notes, [item.id]: event.target.value })} /></label>
+                    <div className="cta">
+                      <button type="button" className="btn btn-primary btn-sm" onClick={() => review(item, 'approve')} disabled={busyId === item.id}>{busyId === item.id ? 'Reviewing…' : 'Approve and publish'}</button>
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => review(item, 'reject')} disabled={busyId === item.id || (notes[item.id] || '').trim().length < 5}>Reject request</button>
+                    </div>
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
 }
 
 const ADMIN_SECTIONS = [
-  { key: 'Overview', label: 'Overview', icon: 'fa-chart-pie' },
-  { key: 'Schools', label: 'Schools', icon: 'fa-university' },
-  { key: 'Academic directory', label: 'Academic Directory', icon: 'fa-sitemap' },
-  { key: 'Classes', label: 'Classes / Cohorts', icon: 'fa-users' },
-  { key: 'Payments', label: 'Payments', icon: 'fa-credit-card' },
-  { key: 'Fees', "label": "Swint' Fee", icon: 'fa-percentage' },
-  { key: 'Payment methods', label: 'Payment Methods', icon: 'fa-wallet' },
-  { key: 'Lecturers', label: 'Lecturer Approvals', icon: 'fa-user-check' },
-  { key: 'People', label: 'People Management', icon: 'fa-users-gear' },
-  { key: 'Archived items', label: 'Archived Items', icon: 'fa-folder-archive' },
-  { key: 'Activity cleanup', label: 'Activity Cleanup', icon: 'fa-broom' },
-  { key: 'Support', label: 'Support Inbox', icon: 'fa-message' },
-  { key: 'Site settings', label: 'Site Settings', icon: 'fa-cog' },
+  { key: 'Overview', label: 'Overview', icon: LayoutDashboard },
+  { key: 'Platform Analytics', label: 'Platform Analytics', icon: Activity },
+  { key: 'Schools', label: 'Schools', icon: Landmark },
+  { key: 'Academic directory', label: 'Academic Directory', icon: Network },
+  { key: 'Classes', label: 'Classes / Cohorts', icon: Users },
+  { key: 'Payments', label: 'Payments', icon: CreditCard },
+  { key: 'Course rep dues', label: 'Course Rep Dues', icon: Users },
+  { key: 'Fees', label: "Swint' Fee", icon: Percent },
+  { key: 'Payment methods', label: 'Payment Methods', icon: Wallet },
+  { key: 'Lecturers', label: 'Lecturer Approvals', icon: UserCheck },
+  { key: 'Institution admins', label: 'Institution Admins', icon: ShieldCheck },
+  { key: 'People', label: 'People Management', icon: Users },
+  { key: 'Archived items', label: 'Archived Items', icon: Archive },
+  { key: 'Activity cleanup', label: 'Activity Cleanup', icon: Activity },
+  { key: 'Support', label: 'Support Inbox', icon: MessageSquare },
+  { key: 'Site settings', label: 'Site Settings', icon: Settings },
 ];
 
 export default function Admin() {
   const [tab, setTab] = useState('Overview');
-  const [notification, setNotification] = useState(null);
+  const navigation = usePortalNavigation(tab, setTab);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const { profile, user } = useAuth();
   const views = {
     Overview,
+    'Platform Analytics': PlatformAnalytics,
     Schools,
     'Academic directory': AcademicDirectory,
     Classes,
     Payments,
+    'Course rep dues': CourseRepDues,
     Fees,
     'Payment methods': PaymentMethods,
-    Lecturers,
+    Lecturers: LecturerApprovals,
+    'Institution admins': InstitutionAdminInvites,
     People: UserManagement,
     'Archived items': ArchivedItems,
     'Activity cleanup': ActivityCleanup,
-    Support: () => <SupportInbox adminMode />,
+    Support: () => <SupportInbox adminMode onNavigate={navigation.navigate} />,
     'Site settings': SiteSettings,
+    'My Account': () => <PortalAccountDetails profile={profile} user={user} roleLabel="Super Admin" />,
   };
   const View = views[tab];
-
-  const showNotification = (type, message) => {
-    setNotification({ type, message });
-    setTimeout(() => setNotification(null), 5000);
-  };
-
-  const menuItems = ADMIN_SECTIONS.map((section) => (
-    <a
-      key={section.key}
-      href="#"
-      className="menu-item"
-      onClick={(e) => {
-        e.preventDefault();
-        setTab(section.key);
-        showNotification('success', `Switched to ${section.label}`);
-      }}
-    >
-      <i className={`fa-solid ${section.icon} menu-icon`} aria-hidden="true"></i>
-      {section.label}
-    </a>
-  ));
-
-  const hamburgerMenu = (
-    <HamburgerMenu label="Super Admin menu" buttonText="Menu">
-      <div className="hamburger-user">
-        <b>Super Admin</b>
-        <span>Platform administration</span>
-      </div>
-      <div className="menu-items">{menuItems}</div>
-      <div className="menu-items" style={{ marginTop: '1rem', paddingTop: '.5rem', borderTop: '1px solid var(--line)' }}>
-        <a href="/" className="menu-item" onClick={() => setTab('Overview')}>
-          <i className="fa-solid fa-house menu-icon" aria-hidden="true"></i>
-          Public site
-        </a>
-        <button type="button" className="menu-item" onClick={() => signOut(auth)}>
-          <i className="fa-solid fa-sign-out menu-icon" aria-hidden="true"></i>
-          Log out
-        </button>
-      </div>
-    </HamburgerMenu>
-  );
+  const currentSection = ADMIN_SECTIONS.find((section) => section.key === tab) || (tab === 'My Account' ? { label: 'My Account' } : ADMIN_SECTIONS[0]);
+  const firstName = (profile?.full_name || 'Admin').trim().split(/\s+/)[0] || 'Admin';
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+  const initials = (profile?.full_name || 'Admin').trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase();
 
   return (
-    <DashShell
-      title="Super Admin"
-      sub="The whole platform at a glance. Names stay in Supabase; this view works with IDs and counts."
-      headerNavigation={hamburgerMenu}
-      notification={notification}
-    >
-      <div className="admin-layout"><div className="admin-content"><View /></div></div>
-    </DashShell>
+    <div className={`dashboard-page dashboard-page--white admin-workspace${sidebarOpen ? ' admin-sidebar-open' : ''}`}>
+      {sidebarOpen && <button type="button" className="admin-sidebar-backdrop" aria-label="Close admin menu" onClick={() => setSidebarOpen(false)} />}
+      <aside className="admin-sidebar" aria-label="Super Admin navigation">
+        <div className="admin-sidebar-brand"><Logo /><span>ADMIN WORKSPACE</span></div>
+        <p className="admin-sidebar-label">PLATFORM</p>
+        <nav className="admin-sidebar-nav">
+          {ADMIN_SECTIONS.map((section) => {
+            const Icon = section.icon;
+            return (
+              <button
+                type="button"
+                key={section.key}
+                className={`admin-sidebar-link${tab === section.key ? ' is-active' : ''}`}
+                aria-current={tab === section.key ? 'page' : undefined}
+                onClick={() => { navigation.navigate(section.key); setSidebarOpen(false); }}
+              >
+                <Icon size={18} aria-hidden="true" />
+                <span>{section.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+        <div className="admin-sidebar-footer">
+          <div className="admin-tenant-card">
+            <span className="admin-tenant-icon"><Building2 size={18} aria-hidden="true" /></span>
+            <div><b>Swint Platform</b><small>All institutions</small></div>
+          </div>
+          <a className="admin-sidebar-utility" href="/"><ExternalLink size={16} aria-hidden="true" />Public site</a>
+          <PortalAccountFooter onMyAccount={() => { setTab('My Account'); setSidebarOpen(false); }} onLogout={() => signOut(auth)} />
+        </div>
+      </aside>
+      <div className="admin-main">
+        <header className="admin-topbar">
+          <button type="button" className="admin-menu-toggle" aria-label={sidebarOpen ? 'Close menu' : 'Open menu'} aria-expanded={sidebarOpen} onClick={() => setSidebarOpen((open) => !open)}>
+            {sidebarOpen ? <X size={20} /> : <Menu size={20} />}
+          </button>
+          <div className="admin-topbar-context"><BarChart3 className="admin-topbar-icon" size={18} aria-hidden="true" /><div><b>Swint' Platform</b><small>Operations console</small></div></div>
+          <div className="admin-topbar-actions">
+            <AlertsBell />
+            <AdminAlerts onNavigate={navigation.navigate} />
+            <div className="admin-profile">
+              <span className="admin-avatar">{initials}</span>
+              <span><b>{profile?.full_name || 'Admin'}</b></span>
+              <span className="admin-role-indicator"><ShieldCheck size={14} aria-hidden="true" />Super Admin</span>
+            </div>
+          </div>
+        </header>
+        <main className="admin-main-content" aria-busy={navigation.loading}>
+          <PortalNavigationLoader active={navigation.loading} label={`Loading ${currentSection.label}…`} />
+          <div className="admin-page-heading">
+            <div>
+              <p className="admin-breadcrumb">SUPER ADMIN <span>/</span> {currentSection.label.toUpperCase()}</p>
+              <h1>{tab === 'Overview' ? `${greeting}, ${firstName}` : currentSection.label}</h1>
+              <p>{tab === 'Overview' ? 'Monitor collections, verify payments and manage academic dues.' : `Manage ${currentSection.label.toLowerCase()} across the Swint platform.`}</p>
+            </div>
+          </div>
+          <div className="admin-content"><View /></div>
+        </main>
+      </div>
+      <SupportAgentButton onClick={() => { navigation.navigate('Support'); setSidebarOpen(false); }} />
+    </div>
   );
 }

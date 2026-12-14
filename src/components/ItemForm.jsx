@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { sb } from '../supabase';
 import { useAuth } from '../auth.jsx';
 import FilePicker from './FilePicker.jsx';
+import PaymentProviderLogo from './PaymentProviderLogo.jsx';
 
 const TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 const blank = { title: '', description: '', amount: '', deadline: '', course_id: '', payee: 'me', paystack: true, opay: false };
@@ -86,8 +87,8 @@ export default function ItemForm({ courses = [], reps = {}, courseRequired, onCr
       <label className="field wide"><span>Details (optional)</span><textarea className="input area" rows="3" value={f.description} onChange={set('description')} /></label>
       <div className="field wide"><span>Photos of the item (up to 3)</span><FilePicker accept={TYPES.join(',')} multiple onChange={pick} selectedFiles={files} buttonLabel="Choose photos" /></div>
       <div className="wide provider-choices"><span>Payment methods</span>
-        <label className="provider-option"><input type="checkbox" aria-label="Accept Paystack" checked={f.paystack} onChange={set('paystack')} /><img src="/bank-logos/paystack.svg" alt="Paystack" /></label>
-        {paymentMethods?.opay_enabled === true && <label className="provider-option"><input type="checkbox" aria-label="Accept OPay" checked={f.opay} onChange={set('opay')} /><img src="/bank-logos/opay.svg" alt="OPay" /></label>}
+        <label className="provider-option"><input type="checkbox" aria-label="Accept Paystack" checked={f.paystack} onChange={set('paystack')} /><PaymentProviderLogo provider="paystack" /></label>
+        {paymentMethods?.opay_enabled === true && <label className="provider-option"><input type="checkbox" aria-label="Accept OPay" checked={f.opay} onChange={set('opay')} /><PaymentProviderLogo provider="opay" /></label>}
         {!paymentMethods && <span className="note">Loading payment methods...</span>}
       </div>
       {err && <p className="error wide" role="alert">{err}</p>}

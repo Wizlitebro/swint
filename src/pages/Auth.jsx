@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   createUserWithEmailAndPassword, signInWithEmailAndPassword, signInWithPopup,
   sendEmailVerification, sendPasswordResetEmail, updateProfile, signOut,
@@ -50,21 +50,28 @@ function useSubmit() {
 
 export function Signup() {
   const nav = useNavigate();
+  const location = useLocation();
   const { err, busy, run } = useSubmit();
   const [f, setF] = useState({ name: '', email: '', password: '' });
+  const from = location.state?.from;
+  const returnTo = from?.pathname && from.pathname.startsWith('/') && !from.pathname.startsWith('//')
+    ? `${from.pathname}${from.search || ''}${from.hash || ''}`
+    : '';
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const submit = (e) => {
     e.preventDefault();
     run(async () => {
       const { user } = await createUserWithEmailAndPassword(auth, f.email, f.password);
       await updateProfile(user, { displayName: f.name });
-      await sendEmailVerification(user, { url: `${window.location.origin}/verify-email` });
-      nav('/verify-email');
+      const verifyUrl = new URL('/verify-email', window.location.origin);
+      if (returnTo) verifyUrl.searchParams.set('next', returnTo);
+      await sendEmailVerification(user, { url: verifyUrl.toString() });
+      nav('/verify-email', { replace: true, state: location.state });
     });
   };
   const google = () => run(async () => {
     const { user } = await signInWithPopup(auth, googleProvider);
-    nav(user.emailVerified ? '/dashboard' : '/verify-email');
+    nav(user.emailVerified ? returnTo || '/dashboard' : '/verify-email', { replace: true, state: location.state });
   });
   return (
     <Shell title="Create your account" sub="Pay what you owe and keep a receipt that proves it." caption="A few taps to pay. One clear receipt to keep." scene="pair" flip>
@@ -92,7 +99,7 @@ export function Login() {
   const returnTo = from?.pathname && from.pathname.startsWith('/') && !from.pathname.startsWith('//')
     ? `${from.pathname}${from.search || ''}${from.hash || ''}`
     : '/dashboard';
-  const go = (user) => nav(user.emailVerified ? returnTo : '/verify-email', { state: location.state });
+  const go = (user) => nav(user.emailVerified ? returnTo : '/verify-email', { replace: true, state: location.state });
   const submit = (e) => { e.preventDefault(); run(async () => go((await signInWithEmailAndPassword(auth, f.email, f.password)).user)); };
   const google = () => run(async () => go((await signInWithPopup(auth, googleProvider)).user));
   return (
@@ -114,6 +121,7 @@ export function Login() {
 export function VerifyEmail() {
   const nav = useNavigate();
   const location = useLocation();
+  const [searchParams] = useSearchParams();
   const { user, ready, refresh } = useAuth();
   const { err, busy, run, setErr } = useSubmit();
   const [msg, setMsg] = useState('');
@@ -131,10 +139,13 @@ export function VerifyEmail() {
     const from = location.state?.from;
     const returnTo = from?.pathname && from.pathname.startsWith('/') && !from.pathname.startsWith('//')
       ? `${from.pathname}${from.search || ''}${from.hash || ''}`
-      : null;
-    nav(session.profile ? returnTo || '/dashboard' : '/onboarding', { replace: true });
+      : (() => {
+        const next = searchParams.get('next') || '';
+        return next.startsWith('/') && !next.startsWith('//') ? next : null;
+      })();
+    nav(returnTo || (session.profile ? '/dashboard' : '/onboarding'), { replace: true });
     return true;
-  }, [location.state, nav, refresh, setErr, user]);
+  }, [location.state, nav, refresh, searchParams, setErr, user]);
   const check = () => run(async () => {
     if (!user) {
       setErr('Log in to check your email verification status.');

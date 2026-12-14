@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import QRCode from 'qrcode';
-import { Printer, Share2 } from 'lucide-react';
+import { BookOpen, Printer, Share2 } from 'lucide-react';
 import { sb } from '../supabase';
 import { fn, publicFn } from '../api';
 import { naira } from '../components/DashShell.jsx';
+import PaymentProviderLogo from '../components/PaymentProviderLogo.jsx';
 import Logo from '../components/Logo.jsx';
 import { useAuth } from '../auth.jsx';
+import ConfirmDialog from '../components/ConfirmDialog.jsx';
+import CaptureProtection from '../components/CaptureProtection.jsx';
 
 const OFFLINE_RECEIPT_PREFIX = 'swint:offline-receipt:';
 const OFFLINE_RECEIPT_LIMIT = 25;
@@ -161,6 +164,7 @@ export default function Receipt({ shared = false }) {
   const [shareUrl, setShareUrl] = useState('');
   const [shareMessage, setShareMessage] = useState('');
   const [shareError, setShareError] = useState('');
+  const [confirmDisableShare, setConfirmDisableShare] = useState(false);
 
   useEffect(() => {
     const updateOnline = () => setOnline(navigator.onLine);
@@ -225,7 +229,7 @@ export default function Receipt({ shared = false }) {
       return () => { active = false; };
     }
     sb.from('payments')
-      .select('id,tx_code,status,total_kobo,amount_kobo,payer_name,paid_at,provider,item:items(title,payee_name,programme:academic_programmes(name,department:departments(name,academic_unit:academic_units(name),school:schools(short_name,name))),cohort:academic_cohorts(name),course:courses(code,title,lecturer_name))')
+      .select('id,tx_code,status,total_kobo,amount_kobo,payer_name,paid_at,provider,item:items(title,image_urls,payee_name,programme:academic_programmes(name,department:departments(name,academic_unit:academic_units(name),school:schools(short_name,name))),cohort:academic_cohorts(name),course:courses(code,title,lecturer_name))')
       .eq('id', id)
       .maybeSingle()
       .then(({ data, error }) => {
@@ -396,7 +400,6 @@ export default function Receipt({ shared = false }) {
   };
 
   const disableShareLinks = async () => {
-    if (!window.confirm('Disable every public share link for this receipt? Anyone using an old link will lose access.')) return;
     setShareBusy(true);
     setShareError('');
     setShareMessage('');
@@ -404,8 +407,10 @@ export default function Receipt({ shared = false }) {
       await fn('receipt-share', { action: 'revoke', payment_id: id });
       setShareUrl('');
       setShareMessage('All public share links for this receipt are disabled.');
+      setConfirmDisableShare(false);
     } catch (error) {
       setShareError(`Could not disable the share links: ${error.message}`);
+      setConfirmDisableShare(false);
     } finally {
       setShareBusy(false);
     }
@@ -447,8 +452,10 @@ export default function Receipt({ shared = false }) {
     lecturerName && payeeName && lecturerName.toLowerCase() !== payeeName.toLowerCase()
   );
   const providerLabel = p.provider === 'paystack' ? 'Paystack' : 'OPay';
+  const itemImage = p.item?.image_urls?.[0];
 
   return (
+    <CaptureProtection label={p.payer_name || p.tx_code} className="receipt-capture-protected">
     <main className={`receipt-page${shared ? ' receipt-page--shared' : ''}`}>
       <div className="wrap receipt-page-inner">
         <header className="page-top">
@@ -477,7 +484,7 @@ export default function Receipt({ shared = false }) {
           <p className="offline-receipt-notice" role="status">This receipt and transaction reference are saved on this device for offline viewing.</p>
         )}
         {offlineCacheError && <p className="note" role="status">Could not save an offline copy of this receipt: {offlineCacheError}</p>}
-        {shared && <p className="shared-receipt-notice">Shared receipt: anyone with this link can view the full receipt and its live verification QR.</p>}
+        {shared && <p className="shared-receipt-notice">View-only shared receipt. Transaction reference actions are disabled for viewers.</p>}
 
         <article className="receipt-card">
           <div className="receipt-card-inner receipt-card-layout">
@@ -488,7 +495,11 @@ export default function Receipt({ shared = false }) {
               </div>
 
               <div className="receipt-item">
-                <div className="item-icon" aria-hidden="true">💳</div>
+                <div className="receipt-item-image">
+                  {itemImage
+                    ? <img src={itemImage} alt={`${p.item?.title || 'Payment item'} image`} />
+                    : <BookOpen size={22} aria-hidden="true" />}
+                </div>
                 <div className="item-details">
                   <div className="item-title">{p.item?.title}</div>
                   <div className="item-subtitle">{p.item?.course ? `${p.item.course.code} · ${p.item.course.title}` : 'Campus dues payment'}</div>
@@ -521,7 +532,7 @@ export default function Receipt({ shared = false }) {
                 </div>
                 <div className="receipt-row">
                   <span className="row-label">Method</span>
-                  <span className="row-value">{providerLabel}</span>
+                  <span className="row-value receipt-provider-value"><PaymentProviderLogo provider={p.provider} /></span>
                 </div>
                 {academicParts.length > 0 && (
                   <div className="receipt-row receipt-row--academic">
@@ -544,19 +555,21 @@ export default function Receipt({ shared = false }) {
                 <span className="copy-label">Transaction ID</span>
                 <div className="copy-value">
                   <span className="mono">{p.tx_code}</span>
-                  <button
-                    className="copy-reference-button"
-                    type="button"
-                    onClick={copyReference}
-                    aria-label={referenceCopied ? 'Transaction reference copied' : 'Copy transaction reference'}
-                    title={referenceCopied ? 'Copied' : 'Copy transaction reference'}
-                  >
-                    {referenceCopied ? (
-                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6" /></svg>
-                    ) : (
-                      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3" /></svg>
-                    )}
-                  </button>
+                  {!shared && (
+                    <button
+                      className="copy-reference-button"
+                      type="button"
+                      onClick={copyReference}
+                      aria-label={referenceCopied ? 'Transaction reference copied' : 'Copy transaction reference'}
+                      title={referenceCopied ? 'Copied' : 'Copy transaction reference'}
+                    >
+                      {referenceCopied ? (
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6" /></svg>
+                      ) : (
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3" /></svg>
+                      )}
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -584,18 +597,18 @@ export default function Receipt({ shared = false }) {
           </div>
         </article>
 
-        <section className={`receipt-actions${shared ? ' receipt-actions--shared' : ''}`}>
-          <button className="btn btn-outline" type="button" onClick={() => window.print()}>
-            <Printer size={18} aria-hidden="true" />
-            Print receipt
-          </button>
-          {!shared && (
+        {!shared && (
+          <section className="receipt-actions">
+            <button className="btn btn-outline" type="button" onClick={() => window.print()}>
+              <Printer size={18} aria-hidden="true" />
+              Print receipt
+            </button>
             <button className="btn btn-primary" type="button" onClick={shareReceipt} disabled={shareBusy || offlineReceipt}>
               <Share2 size={18} aria-hidden="true" />
               {shareBusy ? 'Preparing link…' : 'Share receipt'}
             </button>
-          )}
-        </section>
+          </section>
+        )}
 
         {!shared && (shareUrl || shareMessage || shareError) && (
           <section className="receipt-share-panel" aria-live="polite">
@@ -614,7 +627,7 @@ export default function Receipt({ shared = false }) {
                     onFocus={(event) => event.target.select()}
                   />
                   <button className="btn btn-ghost btn-sm" type="button" onClick={copyShareLink}>Copy link</button>
-                  <button className="btn btn-ghost btn-sm receipt-revoke-btn" type="button" onClick={disableShareLinks} disabled={shareBusy}>Revoke</button>
+                  <button className="btn btn-ghost btn-sm receipt-revoke-btn" type="button" onClick={() => setConfirmDisableShare(true)} disabled={shareBusy}>Revoke</button>
                 </div>
               </div>
             )}
@@ -626,6 +639,20 @@ export default function Receipt({ shared = false }) {
         {!shared && <Link to="/student" className="btn btn-primary receipt-dashboard-link">Back to my dashboard</Link>}
       </div>
       <p className="receipt-back-link"><Link to={shared ? '/' : '/student'}>{shared ? 'Back to Swint' : 'Back to my items'}</Link></p>
+      {!shared && (
+        <ConfirmDialog
+          open={confirmDisableShare}
+          title="Revoke receipt share links?"
+          message="Anyone using an existing public link will lose access to this receipt. You can create a new link later."
+          confirmLabel="Revoke links"
+          busyLabel="Revoking…"
+          cancelLabel="Keep links"
+          busy={shareBusy}
+          onConfirm={disableShareLinks}
+          onCancel={() => setConfirmDisableShare(false)}
+        />
+      )}
     </main>
+    </CaptureProtection>
   );
 }

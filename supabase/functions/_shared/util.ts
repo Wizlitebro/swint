@@ -57,8 +57,8 @@ export const handler = (fn: (req: Request) => Promise<Response>) => async (req: 
   }
 };
 
-// The caller must hold the token our "session" function signed. Returns their profile.
-export async function requireUser(req: Request) {
+// The caller must hold the token our "session" function signed.
+export async function requireVerifiedSession(req: Request) {
   const authHeader = req.headers.get('authorization') ?? '';
   const token = authHeader.replace(/^Bearer /i, '').trim();
   if (!token) throw new HttpError(401, 'Log in again.');
@@ -66,16 +66,25 @@ export async function requireUser(req: Request) {
   const jwtSecret = env('SB_JWT_SECRET');
   if (!jwtSecret) throw new HttpError(500, 'Session signing secret is not configured.');
 
-  let sub: string;
+  let identity: { id: string; email: string };
   try {
-    sub = (await jwtVerify(token, new TextEncoder().encode(jwtSecret), { audience: 'authenticated' }))
-      .payload.sub as string;
+    const { payload } = await jwtVerify(token, new TextEncoder().encode(jwtSecret), { audience: 'authenticated' });
+    const id = payload.sub;
+    const email = payload.email;
+    if (typeof id !== 'string' || typeof email !== 'string' || !email.trim()) {
+      throw new Error('Session identity is incomplete.');
+    }
+    identity = { id, email: email.trim().toLowerCase() };
   } catch {
     throw new HttpError(401, 'Log in again.');
   }
+  return identity;
+}
 
-  const client = getDb();
-  const { data } = await client.from('profiles').select('*').eq('id', sub).maybeSingle();
+// The caller must hold a valid session and have a Swint profile.
+export async function requireUser(req: Request) {
+  const identity = await requireVerifiedSession(req);
+  const { data } = await getDb().from('profiles').select('*').eq('id', identity.id).maybeSingle();
   if (!data) throw new HttpError(401, 'Log in again.');
   if (data.disabled_at) throw new HttpError(403, 'This account has been disabled. Contact Swint support for help.');
   return data;

@@ -30,11 +30,22 @@ Deno.serve(handler(async (req) => {
   const { data: item } = await db.from('items').select('*').eq('id', item_id).maybeSingle();
   if (!item || item.school_id !== me.school_id) throw new HttpError(404, 'We could not find this item.');
   if (item.archived_at) throw new HttpError(409, 'This item has been archived.');
+  if (item.rep_approval_status === 'pending') {
+    throw new HttpError(409, 'This departmental dues request is awaiting Super Admin review.');
+  }
+  if (item.rep_approval_status === 'rejected') {
+    throw new HttpError(409, 'This departmental dues request was not approved.');
+  }
   if (item.status !== 'open') throw new HttpError(409, 'This item is closed.');
   if (item.deadline && new Date(item.deadline) < new Date()) throw new HttpError(409, 'The deadline for this item has passed.');
   if (!item.providers.includes(provider)) throw new HttpError(400, 'This item does not accept that payment method.');
 
-  if (item.course_id) {
+  if (item.rep_approval_status === 'approved') {
+    if (!item.course_id || !item.programme_id || !item.cohort_id
+      || item.programme_id !== me.programme_id || item.cohort_id !== me.cohort_id) {
+      throw new HttpError(403, 'This payment is for a different programme or class/cohort.');
+    }
+  } else if (item.course_id) {
     if (!item.programme_id || !item.cohort_id
       || item.programme_id !== me.programme_id || item.cohort_id !== me.cohort_id) {
       throw new HttpError(403, 'This payment is for a different programme or class/cohort.');

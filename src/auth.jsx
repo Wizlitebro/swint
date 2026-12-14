@@ -70,6 +70,18 @@ export function AuthProvider({ children }) {
   }, []);
   useEffect(() => onAuthStateChanged(auth, (u) => { setS((p) => ({ ...p, ready: false })); sync(u); }), [sync]);
   useEffect(() => {
+    if (!s.ready || !s.profile?.id) return undefined;
+    const updatePresence = async () => {
+      const { error } = await sb.rpc('touch_platform_presence');
+      if (error) console.error('Could not update platform session presence:', error);
+    };
+    updatePresence();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') updatePresence();
+    }, 60000);
+    return () => window.clearInterval(timer);
+  }, [s.profile?.id, s.ready]);
+  useEffect(() => {
     if (!s.ready) return undefined;
     if (!s.profile?.school_id) {
       applyInstitutionTheme(settings.theme || DEFAULT_THEME_ID);
@@ -81,7 +93,12 @@ export function AuthProvider({ children }) {
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
-export const homeFor = (role) => ({ student: '/student', lecturer: '/lecturer', super_admin: '/admin' }[role] || '/login');
+export const homeFor = (role) => ({
+  student: '/student',
+  lecturer: '/lecturer',
+  super_admin: '/admin',
+  institution_admin: '/institution-admin',
+}[role] || '/login');
 
 // roles omitted = any signed-in, verified user with a profile
 export function RequireAuth({ roles, children, allowOfflineReceipt = false }) {

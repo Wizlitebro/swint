@@ -153,6 +153,16 @@ The campus-payment illustration is bundled locally; the app does not fetch artwo
 3. Super Admin → **Activity cleanup** accepts a local date and time, then permanently removes matching Supabase payment records, receipt links, support requests, course-rep assignments/invitations, enrollments, items, and courses through the current time. Items with older payment history remain so receipts stay intact. The cleanup refuses to run while the range contains initiated/pending or flagged payments, or unpaid held payouts.
 4. User accounts, institutions, academic directory entries, site settings, and testimonials are kept. This cleanup does not delete Firebase Authentication users, reverse external payments, or erase payment-provider records. Inspect the selected start time before confirming; the database deletion cannot be undone.
 
+# Step 17: institution administrators and full test reset
+
+1. Run `supabase/migrations/024_institution_admin_workflows.sql` after migration 023, then run `supabase/migrations/025_testing_reset_and_institution_catalog.sql`.
+2. Migration 025 adds 20 universities and 10 polytechnics, including Federal Polytechnic Nekede, with editable entries marked `Test Starter`. These are test-data templates, not verified official course catalogs; review them with each institution before production onboarding.
+3. Configure a Firebase service account for the same project as `FIREBASE_PROJECT_ID`, with permission to list and delete Firebase Authentication users (`firebaseauth.users.get` and `firebaseauth.users.delete`). Store its complete JSON as the Supabase Edge Function secret `FIREBASE_SERVICE_ACCOUNT_JSON`, or use the existing split secrets `FIREBASE_SERVICE_ACCOUNT_EMAIL` and `FIREBASE_SERVICE_ACCOUNT_PRIVATE_KEY`; never put it in `.env`, frontend code, or a `VITE_` variable. The reset will not start if these credentials are missing or invalid.
+4. Deploy the custom-session-protected functions:
+   `supabase functions deploy create-institution-admin-invite accept-institution-admin-invite admin-reset-testing-data --no-verify-jwt --project-ref YOUR_PROJECT_REF`
+5. Super Admin → **Institution Admins** prepares a single-use invitation and opens a prefilled email draft. Swint does not send it; the Super Admin reviews it and presses **Send** in their email app. Invitees must verify the invited email and create a dedicated Swint account.
+6. To start over, use Super Admin → **Activity cleanup** → **Reset all test data** and type `RESET SWINT TEST DATA`. The reset preserves all Super Admin accounts, institutions, site settings, and testimonials; removes all other Firebase accounts and Swint activity/directory rows; and restores the test-starter catalog. It does not reverse or delete Paystack, OPay, or bank records.
+
 ## Social link previews
 
 The public page declares Open Graph and Twitter metadata in `index.html` and serves the 1200×630 branded preview image from `public/social-card.png`. The card matches the currently configured landing-page palette and uses the Fraunces wordmark with Swint's straight-apostrophe (`'`) mark. Because social previews use a static image, regenerate the card if the site theme changes. After deploying, social platforms may need their link-preview debugger or cache refresh before showing it for a URL they have already crawled.
@@ -177,7 +187,7 @@ If you want to keep the original JPEG, put it in `public/illustrations/` with it
 The payment flow is already implemented. The browser asks the `pay-init` Edge Function to start a payment; the function creates a pending record and calls Paystack or OPay using server-side secrets. The browser is redirected to that provider's checkout. Swint does not mark a payment as paid just because the browser returned: `pay-status` or a provider webhook verifies the transaction with the gateway and checks the amount before settling it.
 
 1. Create Paystack and OPay merchant accounts and use their test/sandbox credentials first.
-2. Put `PAYSTACK_SECRET_KEY`, `OPAY_MERCHANT_ID`, `OPAY_PUBLIC_KEY`, `OPAY_SECRET_KEY`, `OPAY_BASE_URL`, and `APP_URL` in Supabase Edge Function secrets (or a local, untracked `supabase/secrets.env`). The Paystack webhook signature is checked with `PAYSTACK_SECRET_KEY`; there is no separate `PAYSTACK_WEBHOOK_SECRET`. Keep secrets out of `.env`, frontend code, and any `VITE_` variable. The browser only needs the Supabase URL and public anon key.
+2. Put `PAYSTACK_SECRET_KEY`, `OPAY_MERCHANT_ID`, `OPAY_PUBLIC_KEY`, `OPAY_SECRET_KEY`, `OPAY_BASE_URL`, and `APP_URL` in Supabase Edge Function secrets (or a local, untracked `supabase/secrets.env`). OPay requires real merchant, public, and secret keys; empty or placeholder values cannot start or verify payments. The Paystack webhook signature is checked with `PAYSTACK_SECRET_KEY`; there is no separate `PAYSTACK_WEBHOOK_SECRET`. Keep secrets out of `.env`, frontend code, and any `VITE_` variable. The browser only needs the Supabase URL and public anon key.
 3. For OPay testing, use `https://testapi.opaycheckout.com`; use `https://liveapi.opaycheckout.com` only after going live. Set `APP_URL` to the exact local app origin while testing (for example `http://localhost:5173`) and to the public site URL in production:
    `supabase secrets set APP_URL=https://swint-2027.web.app --remote=nuukknqtpugtknqyygbp`
 4. Upload the secrets to the intended project with `supabase secrets set --env-file supabase/secrets.env --project-ref YOUR_PROJECT_REF`.
@@ -213,3 +223,20 @@ Before going live, replace test credentials with live credentials and rotate any
 8. Before accepting real payments, change `PAYSTACK_SECRET_KEY` to the **Live Secret Key** only in the production Supabase project's Edge Function secrets, configure that project's live webhook URL in Paystack Live Mode, and verify a small real transaction. Do not mix test and live keys or overwrite production secrets while learning.
 
 Paystack-hosted test card details and any test-bank information can change; use the current values in Paystack's official [Test Payments documentation](https://paystack.com/docs/payments/test-payments/).
+
+## Step 18: platform analytics, alerts, support routing, and lecturer photos
+
+1. In Supabase SQL Editor, manually run `supabase/migrations/026_platform_analytics_announcements_and_profiles.sql` after migrations 024 and 025. It adds active-session metrics, scoped platform announcements, institution-routed support requests and deletion policies, and private lecturer profile-photo storage.
+2. The Super Admin's **Platform Analytics** view refreshes each minute and groups recently active accounts by role, institution, and the institution's saved state. It records session activity only; it does not request precise device location.
+3. Admins can publish platform, institution, role, or single-account announcements from the Alerts bell. Students and lecturers can choose Swint support or their Institution Admin when sending feedback. Institution Admins can manage their routed inbox.
+4. Lecturer onboarding can capture a profile photo with the device camera. The migration creates the public photo bucket and owner-only upload policy required to save it.
+5. Screenshot deterrence applies a visible watermark, blocks context-menu saving, and obscures protected lecturer-profile and receipt/QR-verification views when the page loses visibility. Web browsers cannot reliably prevent operating-system screenshots; this is deterrence, not a guarantee. Student dashboard views remain unrestricted.
+
+After building the frontend, deploy Firebase Hosting with:
+
+```sh
+npm run build
+firebase deploy --only hosting --project swint-2027
+```
+
+Apply the SQL migration yourself before relying on announcements, active-user analytics, support routing, or profile-photo uploads.

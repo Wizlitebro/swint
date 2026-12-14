@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { sb } from '../supabase';
 import { fn } from '../api';
 import { naira } from './DashShell.jsx';
+import PaymentProviderLogo from './PaymentProviderLogo.jsx';
 
 const NAMES = { paystack: 'Paystack', opay: 'OPay' };
 export default function PayPanel({ item, onClose }) {
@@ -81,8 +82,8 @@ export default function PayPanel({ item, onClose }) {
       </dl>
       <div className="choice payment-provider-options" role="radiogroup" aria-label="Pay with">
         {availableProviders.map((p) => (
-          <button type="button" key={p} role="radio" aria-label={NAMES[p]} aria-checked={provider === p} className={'btn ' + (provider === p ? 'btn-primary' : 'btn-ghost')} onClick={() => setProvider(p)}>
-            <img className="provider-logo-small" src={`/bank-logos/${p}.svg`} alt={NAMES[p]} />
+          <button type="button" key={p} role="radio" aria-label={NAMES[p]} aria-checked={provider === p} className="payment-provider-select" onClick={() => setProvider(p)}>
+            <PaymentProviderLogo provider={p} />
           </button>))}
       </div>
       {!availableProviders.length && paymentMethods && <p className="error" role="alert">None of this item's payment methods are currently enabled.</p>}

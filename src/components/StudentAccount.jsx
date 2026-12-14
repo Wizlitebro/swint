@@ -22,6 +22,10 @@ export default function StudentAccount() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [matricNumber, setMatricNumber] = useState(profile.matric_number || '');
+  const [matricBusy, setMatricBusy] = useState(false);
+  const [matricError, setMatricError] = useState('');
+  const [matricMessage, setMatricMessage] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -53,7 +57,8 @@ export default function StudentAccount() {
     setProgrammeId(profile.programme_id || '');
     setCohortId(profile.cohort_id || '');
     setChanges(profile.academic_profile_changes || 0);
-  }, [profile.academic_profile_changes, profile.academic_unit_id, profile.cohort_id, profile.department_id, profile.programme_id, profile.school_id]);
+    setMatricNumber(profile.matric_number || '');
+  }, [profile.academic_profile_changes, profile.academic_unit_id, profile.cohort_id, profile.department_id, profile.matric_number, profile.programme_id, profile.school_id]);
 
   useEffect(() => {
     let active = true;
@@ -180,9 +185,28 @@ export default function StudentAccount() {
     }
   };
 
+  const saveMatricNumber = async (event) => {
+    event.preventDefault();
+    setMatricError('');
+    setMatricMessage('');
+    setMatricBusy(true);
+    try {
+      const { error: saveError } = await sb.rpc('update_my_matric_number', { p_matric_number: matricNumber });
+      if (saveError) throw saveError;
+      const session = await refresh();
+      setMatricNumber(session?.profile?.matric_number || matricNumber.trim());
+      setMatricMessage('Your matric number has been saved.');
+    } catch (saveError) {
+      setMatricError(saveError.message || 'Could not save your matric number. Try again.');
+    } finally {
+      setMatricBusy(false);
+    }
+  };
+
   if (loading) return <p>Loading account settings...</p>;
 
   return (
+    <>
     <section className="panel account-panel" aria-labelledby="account-title">
       <div className="account-heading">
         <div>
@@ -268,5 +292,28 @@ export default function StudentAccount() {
         </div>
       </form>
     </section>
+    <section className="panel account-panel" aria-labelledby="matric-title">
+      <div className="account-heading">
+        <div>
+          <p className="eyebrow">STUDENT IDENTIFICATION</p>
+          <h2 id="matric-title">Matric number</h2>
+        </div>
+      </div>
+      <p className="note">Adding your matric number helps lecturers identify your payments. It is only shown with payments for items they own.</p>
+      <form className="account-form" onSubmit={saveMatricNumber}>
+        <label className="field">
+          <span>Matric number (optional)</span>
+          <input className="input" value={matricNumber} onChange={(event) => { setMatricNumber(event.target.value); setMatricMessage(''); }} maxLength={64} autoComplete="off" disabled={matricBusy} />
+        </label>
+        {matricError && <p className="error" role="alert">{matricError}</p>}
+        {matricMessage && <p className="ok" role="status">{matricMessage}</p>}
+        <div>
+          <button className="btn btn-primary" type="submit" disabled={matricBusy || matricNumber.trim() === (profile.matric_number || '')}>
+            {matricBusy ? 'Saving...' : 'Save matric number'}
+          </button>
+        </div>
+      </form>
+    </section>
+    </>
   );
 }

@@ -1,10 +1,18 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useAuth } from '../auth.jsx';
 import { invokeFunction, sb } from '../supabase';
-import DashShell from '../components/DashShell.jsx';
+import { auth } from '../firebase';
+import { signOut } from 'firebase/auth';
+import Logo from '../components/Logo.jsx';
+import { Link } from 'react-router-dom';
+import {
+  ArrowRight, BookOpen, Building2, CheckCircle2, CircleDollarSign,
+  Clock3, CreditCard, ExternalLink, GraduationCap, LayoutDashboard, Menu, MessageSquare, ShieldCheck,
+  ReceiptText, UserRound, X,
+} from 'lucide-react';
+import DashShell, { naira } from '../components/DashShell.jsx';
 import ItemForm from '../components/ItemForm.jsx';
 import ItemList from '../components/ItemList.jsx';
-import Tabs from '../components/Tabs.jsx';
 import PayPanel from '../components/PayPanel.jsx';
 import PaymentList from '../components/PaymentList.jsx';
 import Received from '../components/Received.jsx';
@@ -12,64 +20,468 @@ import StudentAccount from '../components/StudentAccount.jsx';
 import LecturerAcademicDirectory from '../components/LecturerAcademicDirectory.jsx';
 import LecturerVerify from '../components/LecturerVerify.jsx';
 import SupportInbox from '../components/SupportInbox.jsx';
+import AlertsBell from '../components/AlertsBell.jsx';
+import SupportAgentButton from '../components/SupportAgentButton.jsx';
+import PortalAccountFooter from '../components/PortalAccountFooter.jsx';
+import CaptureProtection from '../components/CaptureProtection.jsx';
+import NairaIcon from '../components/NairaIcon.jsx';
+import ItemPaidStudents from '../components/ItemPaidStudents.jsx';
+import CourseRepDashboard from '../components/CourseRepDashboard.jsx';
+import { fetchAllPages } from '../lib/supabasePages.js';
+import { CollectionBars } from '../components/Charts.jsx';
+import { PortalNavigationLoader, usePortalNavigation } from '../components/PortalNavigation.jsx';
 
-function CoursesTab() {
+function CoursesTab({ compact = false, onEnrollmentChanged, onBrowseCourses }) {
   const { profile } = useAuth();
-  const [courses, setCourses] = useState(null); const [mine, setMine] = useState(new Set()); const [q, setQ] = useState('');
+  const [courses, setCourses] = useState(null);
+  const [mine, setMine] = useState(new Set());
+  const [q, setQ] = useState('');
+  const [error, setError] = useState('');
+  const [busyCourse, setBusyCourse] = useState(null);
   const load = useCallback(async () => {
+    setError('');
     if (!profile.cohort_id) { setCourses([]); setMine(new Set()); return; }
-    const [c, e] = await Promise.all([
-      sb.from('courses').select('id,code,title,lecturer_name,programme:academic_programmes(name),cohort:academic_cohorts(name)')
-        .eq('cohort_id', profile.cohort_id).order('code'),
-      sb.from('enrollments').select('course_id').eq('student_id', profile.id),
-    ]);
-    setCourses(c.data || []); setMine(new Set((e.data || []).map((x) => x.course_id)));
+    try {
+      const [courseResult, enrollmentResult] = await Promise.all([
+        sb.from('courses').select('id,code,title,lecturer_name,programme:academic_programmes(name),cohort:academic_cohorts(name)')
+          .eq('cohort_id', profile.cohort_id).order('code'),
+        sb.from('enrollments').select('course_id').eq('student_id', profile.id),
+      ]);
+      if (courseResult.error) throw courseResult.error;
+      if (enrollmentResult.error) throw enrollmentResult.error;
+      setCourses(courseResult.data || []);
+      setMine(new Set((enrollmentResult.data || []).map((entry) => entry.course_id)));
+    } catch (loadError) {
+      setError(`Could not load available courses: ${loadError.message}`);
+      setCourses([]);
+    }
   }, [profile.cohort_id, profile.id]);
   useEffect(() => { load(); }, [load]);
-  const toggle = async (id) => { mine.has(id) ? await sb.from('enrollments').delete().eq('course_id', id).eq('student_id', profile.id) : await sb.from('enrollments').insert({ course_id: id, student_id: profile.id }); load(); };
-  if (!courses) return <p>Loading...</p>;
+  const toggle = async (id) => {
+    setBusyCourse(id);
+    setError('');
+    try {
+      const result = mine.has(id)
+        ? await sb.from('enrollments').delete().eq('course_id', id).eq('student_id', profile.id)
+        : await sb.from('enrollments').insert({ course_id: id, student_id: profile.id });
+      if (result.error) throw result.error;
+      await load();
+      if (onEnrollmentChanged) await onEnrollmentChanged();
+    } catch (toggleError) {
+      setError(`Could not update your course enrollment: ${toggleError.message}`);
+    } finally {
+      setBusyCourse(null);
+    }
+  };
+  if (!courses) return <p role="status">Loading courses...</p>;
   const list = courses.filter((c) => (c.code + c.title + (c.lecturer_name || '') + (c.programme?.name || '') + (c.cohort?.name || '')).toLowerCase().includes(q.toLowerCase()));
+  const available = list.filter((course) => !mine.has(course.id));
+  const visibleCourses = compact ? available.slice(0, 3) : list;
   return (
-    <>
-      <p className="note">These courses are for your selected class/cohort. Join the courses you take to see their payment items.</p>
-      <input className="input" placeholder="Search by code, title or lecturer" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search courses" />
-      {list.length === 0 ? <Empty>{courses.length ? 'No course matches your search.' : profile.cohort_id ? 'No courses have been listed for your class/cohort yet.' : 'Choose your programme and class/cohort under Account before joining courses.'}</Empty> : (
-        <ul className="rows">{list.map((c) => (
-          <li key={c.id}><div><b>{c.code}</b><span>{c.title} · {c.programme?.name} · {c.cohort?.name}{c.lecturer_name ? ` · ${c.lecturer_name}` : ''}</span></div>
-            <button className={'btn btn-sm ' + (mine.has(c.id) ? 'btn-ghost' : 'btn-primary')} onClick={() => toggle(c.id)}>{mine.has(c.id) ? 'Leave' : 'Join'}</button></li>))}</ul>)}
-    </>
+    <div className={compact ? 'student-course-browser is-compact' : 'student-course-browser'}>
+      {!compact && (
+        <div className="student-course-toolbar">
+          <p>Join courses in your class or cohort to see their payment items.</p>
+          <input className="input" placeholder="Search by code, title or lecturer" value={q} onChange={(event) => setQ(event.target.value)} aria-label="Search courses" />
+        </div>
+      )}
+      {error && <p className="error" role="alert">{error}</p>}
+      {!profile.cohort_id ? (
+        <div className="student-course-empty">
+          <p>Choose your programme and class or cohort in your account to find courses.</p>
+          {compact && <button type="button" className="student-text-action" onClick={onBrowseCourses}>Update academic profile <ArrowRight size={15} aria-hidden="true" /></button>}
+        </div>
+      ) : compact && available.length === 0 ? (
+        <p className="student-course-empty">{courses.length ? 'You have joined every course currently listed for your class.' : 'No courses have been listed for your class or cohort yet.'}</p>
+      ) : visibleCourses.length === 0 ? (
+        <Empty>{courses.length ? 'No course matches your search.' : 'No courses have been listed for your class or cohort yet.'}</Empty>
+      ) : (
+        <ul className="student-course-list">
+          {visibleCourses.map((course) => (
+            <li key={course.id}>
+              <span className="student-course-icon"><BookOpen size={18} aria-hidden="true" /></span>
+              <div className="student-course-copy">
+                <b>{course.code}</b>
+                <span>{course.title}</span>
+                <small>{[course.programme?.name, course.cohort?.name, course.lecturer_name].filter(Boolean).join(' · ')}</small>
+              </div>
+              <button type="button" className={`btn btn-sm ${mine.has(course.id) ? 'btn-ghost' : 'btn-primary'}`} onClick={() => toggle(course.id)} disabled={busyCourse === course.id}>
+                {busyCourse === course.id ? 'Saving...' : mine.has(course.id) ? 'Leave' : 'Join'}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {compact && available.length > 3 && (
+        <button type="button" className="student-text-action" onClick={onBrowseCourses}>Browse all {available.length} courses <ArrowRight size={15} aria-hidden="true" /></button>
+      )}
+      {!compact && available.length > 0 && (
+        <p className="student-course-footnote">When you join a course, its open payment items appear in Items automatically.</p>
+      )}
+    </div>
   );
 }
 
 const Empty = ({ children }) => <p className="empty">{children}</p>;
-const ITEM_COLS = 'id,title,description,image_urls,amount_kobo,deadline,providers,status,payee_name,created_by,archived_at,programme:academic_programmes(name,department:departments(name,academic_unit:academic_units(name),school:schools(short_name,name))),cohort:academic_cohorts(name),course:courses(code,title,lecturer_name)';
+const ITEM_COLS = 'id,title,description,image_urls,amount_kobo,deadline,providers,status,payee_name,created_by,archived_at,course_id,programme:academic_programmes(name,department:departments(name,academic_unit:academic_units(name),school:schools(short_name,name))),cohort:academic_cohorts(name),course:courses(code,title,lecturer_name)';
+const paymentDate = (value) => (value ? new Date(value).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' }) : 'Date unavailable');
+
+function LecturerOverview({ profile, courses, items, itemStats, itemStatsLoading, itemStatsError, onNavigate }) {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+  const firstName = (profile.full_name || 'Lecturer').trim().split(/\s+/)[0];
+
+  useEffect(() => {
+    let active = true;
+    setData(null);
+    setError('');
+    const itemIds = items.map((item) => item.id);
+    if (!itemIds.length) {
+      setData({ pendingCount: 0, students: 0, trend: [], recent: [] });
+      return () => { active = false; };
+    }
+
+    const start = new Date();
+    start.setDate(start.getDate() - 13);
+    start.setHours(0, 0, 0, 0);
+    Promise.all([
+      fetchAllPages(() => sb.from('payments').select('amount_kobo,paid_at')
+        .in('item_id', itemIds).eq('status', 'success').gte('paid_at', start.toISOString()).order('paid_at')),
+      sb.from('payments').select('id', { count: 'exact', head: true })
+        .in('item_id', itemIds).in('status', ['pending', 'initiated']),
+      fetchAllPages(() => sb.rpc('lecturer_paid_student_profiles', { p_item_id: null })),
+      sb.from('payments').select('id,payer_name,total_kobo,status,paid_at,created_at,item:items(title)')
+        .in('item_id', itemIds).order('paid_at', { ascending: false, nullsFirst: false }).limit(6),
+    ]).then(([trendPayments, pendingResult, students, recentResult]) => {
+      if (pendingResult.error) throw pendingResult.error;
+      if (recentResult.error) throw recentResult.error;
+      const daily = new Map();
+      for (const payment of trendPayments) {
+        if (!payment.paid_at) continue;
+        const key = new Date(payment.paid_at).toISOString().slice(0, 10);
+        const row = daily.get(key) || { amount_kobo: 0, count: 0 };
+        row.amount_kobo += Number(payment.amount_kobo || 0);
+        row.count += 1;
+        daily.set(key, row);
+      }
+      const trend = Array.from({ length: 14 }, (_, index) => {
+        const date = new Date(start);
+        date.setDate(start.getDate() + index);
+        const key = date.toISOString().slice(0, 10);
+        return {
+          label: date.toLocaleDateString('en-NG', { dateStyle: 'medium' }),
+          shortLabel: date.toLocaleDateString('en-NG', { month: 'short', day: 'numeric' }),
+          ...(daily.get(key) || { amount_kobo: 0, count: 0 }),
+        };
+      });
+      const uniqueStudents = new Set((students || []).map((student) => student.payer_id));
+      if (active) setData({
+        pendingCount: pendingResult.count || 0,
+        students: uniqueStudents.size,
+        trend,
+        recent: recentResult.data || [],
+      });
+    }).catch((loadError) => {
+      if (active) setError(`Could not load dashboard analytics: ${loadError.message}`);
+    });
+    return () => { active = false; };
+  }, [items, profile.id]);
+
+  const totalCollected = Object.values(itemStats).reduce((sum, stats) => sum + Number(stats.amount_kobo || 0), 0);
+  const activeItems = items.filter((item) => item.status === 'open').length;
+
+  return (
+    <div className="lecturer-overview">
+      {error && <p className="error student-dashboard-error" role="alert">{error}</p>}
+      {itemStatsError && <p className="error student-dashboard-error" role="alert">{itemStatsError}</p>}
+      <div className="student-welcome-grid lecturer-welcome-grid">
+        <section className="student-welcome-card lecturer-welcome-card">
+          <div className="student-welcome-copy">
+            <span className="student-role-badge"><GraduationCap size={15} aria-hidden="true" />Lecturer workspace</span>
+            <h1>Welcome back, {firstName}</h1>
+            <p>Your courses, payment items and collections at a glance.</p>
+          </div>
+          <div className="student-welcome-art" aria-hidden="true"><BookOpen size={84} strokeWidth={1.2} /><GraduationCap size={46} strokeWidth={1.4} /></div>
+        </section>
+        <section className="student-balance-card" aria-label="Total amount collected">
+          <span><NairaIcon />Total collected</span>
+          <b>{itemStatsLoading || itemStatsError ? '—' : naira(totalCollected)}</b>
+          <small>{itemStatsLoading ? 'Updating collection totals' : 'Across your published items'}</small>
+          <CheckCircle2 className="student-balance-check" size={38} aria-hidden="true" />
+        </section>
+      </div>
+      <div className="student-stats">
+        <article><span><GraduationCap size={18} aria-hidden="true" />Students paid</span><b>{data ? data.students.toLocaleString('en-NG') : '—'}</b><small>Unique students across your items</small></article>
+        <article><span><CreditCard size={18} aria-hidden="true" />My items</span><b>{items.length.toLocaleString('en-NG')}</b><small>{activeItems} currently open for payment</small></article>
+        <article><span><Clock3 size={18} aria-hidden="true" />Pending verifications</span><b>{data ? data.pendingCount.toLocaleString('en-NG') : '—'}</b><small>Payments awaiting confirmation</small></article>
+        <article><span><BookOpen size={18} aria-hidden="true" />Courses</span><b>{courses.length.toLocaleString('en-NG')}</b><small>Courses in your lecturer space</small></article>
+      </div>
+      <div className="student-dashboard-grid lecturer-dashboard-grid">
+        <section className="student-card lecturer-chart-card">
+          <div className="student-card-heading"><div><span className="student-eyebrow">LAST 14 DAYS</span><h2>Collection trend</h2></div><button type="button" className="student-text-action" onClick={() => onNavigate('Payments')}>View payments <ArrowRight size={15} aria-hidden="true" /></button></div>
+          {data ? <CollectionBars rows={data.trend} /> : <p role="status">Loading collection trend…</p>}
+        </section>
+        <section className="student-card lecturer-courses-card">
+          <div className="student-card-heading"><div><span className="student-eyebrow">COURSE OVERVIEW</span><h2>Courses and items</h2></div><button type="button" className="student-text-action" onClick={() => onNavigate('Courses')}>Manage courses <ArrowRight size={15} aria-hidden="true" /></button></div>
+          {courses.length === 0 ? <Empty>No courses yet. Add your first course to start publishing items.</Empty> : (
+            <ul className="lecturer-course-summary">{courses.slice(0, 6).map((course) => {
+              const courseItems = items.filter((item) => item.course_id === course.id);
+              const openCount = courseItems.filter((item) => item.status === 'open').length;
+              return <li key={course.id}><div><b>{course.code}</b><span>{course.title}</span><small>{course.programme?.name || 'Programme'} · {course.cohort?.name || 'Cohort'}</small></div><strong>{openCount}<small> open</small></strong></li>;
+            })}</ul>
+          )}
+        </section>
+        <section className="student-card lecturer-recent-card">
+          <div className="student-card-heading"><div><span className="student-eyebrow">LATEST ACTIVITY</span><h2>Recent payments</h2></div><button type="button" className="student-text-action" onClick={() => onNavigate('Payments')}>All payments <ArrowRight size={15} aria-hidden="true" /></button></div>
+          {!data ? <p role="status">Loading recent payments…</p> : data.recent.length === 0 ? <Empty>No payments have been recorded for your items yet.</Empty> : (
+            <ul className="lecturer-transaction-list">{data.recent.map((payment) => (
+              <li key={payment.id}>
+                <div><b>{payment.payer_name || 'Student'}</b><small>{payment.item?.title || 'Payment'} · {paymentDate(payment.paid_at || payment.created_at)}</small></div>
+                <strong>{naira(payment.total_kobo)}</strong>
+                <span className={`lecturer-payment-status is-${payment.status}`}>{payment.status}</span>
+              </li>
+            ))}</ul>
+          )}
+        </section>
+        <section className="student-card lecturer-quick-card">
+          <div className="student-card-heading"><div><span className="student-eyebrow">SHORTCUTS</span><h2>Quick actions</h2></div></div>
+          <div className="lecturer-quick-actions">
+            <button type="button" onClick={() => onNavigate('Items')}><CreditCard size={19} aria-hidden="true" /><span>Publish an item</span></button>
+            <button type="button" onClick={() => onNavigate('Verify / Scan')}><CheckCircle2 size={19} aria-hidden="true" /><span>Verify a receipt</span></button>
+            <button type="button" onClick={() => onNavigate('Course reps')}><GraduationCap size={19} aria-hidden="true" /><span>Manage course reps</span></button>
+            <button type="button" onClick={() => onNavigate('Support')}><MessageSquare size={19} aria-hidden="true" /><span>Get support</span></button>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}
 
 export function Student() {
   const { profile } = useAuth();
-  const [tab, setTab] = useState('To pay');
+  const [tab, setTab] = useState('Dashboard');
+  const navigation = usePortalNavigation(tab, setTab);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [toPay, setToPay] = useState(null);
   const [repCourses, setRepCourses] = useState([]);
-  const [paid, setPaid] = useState([]);
+  const [paid, setPaid] = useState(null);
   const [paying, setPaying] = useState(null);
-  const load = useCallback(() => {
-    sb.from('items').select(ITEM_COLS).eq('status', 'open').neq('created_by', profile.id).order('deadline', { nullsFirst: false }).then(({ data }) => setToPay(data || []));
-    sb.from('course_reps').select('course:courses(id,code,title)').eq('student_id', profile.id).then(({ data }) => setRepCourses((data || []).map((r) => r.course)));
-    sb.from('payments').select('id,item_id,status,tx_code,total_kobo,paid_at,item:items(title,description,deadline,payee_name,programme:academic_programmes(name,department:departments(name,academic_unit:academic_units(name),school:schools(short_name,name))),cohort:academic_cohorts(name),course:courses(code,title,lecturer_name))').eq('payer_id', profile.id).eq('status', 'success').order('paid_at', { ascending: false }).then(({ data }) => setPaid(data || []));
-  }, [profile.id]);
-  useEffect(load, [load]);
-  const paidIds = new Set(paid.map((p) => p.item_id));
+  const [dashboardError, setDashboardError] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
+  const [institution, setInstitution] = useState({ school: null, department: null });
+  const [institutionError, setInstitutionError] = useState('');
+  const load = useCallback(async () => {
+    setRefreshing(true);
+    setDashboardError('');
+    try {
+      const [itemsResult, repsResult, paymentsResult] = await Promise.all([
+        sb.from('items').select(ITEM_COLS).eq('status', 'open').neq('created_by', profile.id).order('deadline', { nullsFirst: false }),
+        sb.from('course_reps').select('course:courses(id,code,title,programme_id,cohort_id,programme:academic_programmes(name),cohort:academic_cohorts(name))').eq('student_id', profile.id),
+        sb.from('payments').select('id,item_id,status,tx_code,total_kobo,paid_at,item:items(title,description,deadline,payee_name,programme:academic_programmes(name,department:departments(name,academic_unit:academic_units(name),school:schools(short_name,name))),cohort:academic_cohorts(name),course:courses(code,title,lecturer_name))').eq('payer_id', profile.id).eq('status', 'success').order('paid_at', { ascending: false }),
+      ]);
+      const failedResult = [itemsResult, repsResult, paymentsResult].find((result) => result.error);
+      if (failedResult) throw failedResult.error;
+      setToPay(itemsResult.data || []);
+      setRepCourses((repsResult.data || []).map((row) => row.course).filter(Boolean));
+      setPaid(paymentsResult.data || []);
+    } catch (loadError) {
+      setDashboardError(`Could not refresh your dashboard: ${loadError.message}`);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [profile.cohort_id, profile.id, profile.school_id]);
+  useEffect(() => { load(); }, [load, profile.cohort_id, profile.school_id]);
+  useEffect(() => {
+    let active = true;
+    if (!profile.school_id) {
+      setInstitution({ school: null, department: null });
+      setInstitutionError('');
+      return () => { active = false; };
+    }
+    const loadAcademicLabels = async () => {
+      try {
+        const [schoolResult, departmentResult] = await Promise.all([
+          sb.from('schools').select('name,short_name').eq('id', profile.school_id).maybeSingle(),
+          profile.department_id
+            ? sb.from('departments').select('name').eq('id', profile.department_id).maybeSingle()
+            : Promise.resolve({ data: null, error: null }),
+        ]);
+        if (schoolResult.error) throw schoolResult.error;
+        if (departmentResult.error) throw departmentResult.error;
+        if (active) {
+          setInstitution({ school: schoolResult.data, department: departmentResult.data });
+          setInstitutionError('');
+        }
+      } catch (loadError) {
+        if (active) setInstitutionError(`Could not load institution details: ${loadError.message}`);
+      }
+    };
+    loadAcademicLabels();
+    return () => { active = false; };
+  }, [profile.department_id, profile.school_id]);
+
+  const paidRows = paid || [];
+  const openItems = toPay || [];
+  const paidIds = new Set(paidRows.map((payment) => payment.item_id));
+  const unpaidItems = openItems.filter((item) => !paidIds.has(item.id));
+  const outstandingKobo = unpaidItems.reduce((sum, item) => sum + Number(item.amount_kobo || 0), 0);
+  const paidKobo = paidRows.reduce((sum, payment) => sum + Number(payment.total_kobo || 0), 0);
+  const firstName = profile.full_name.split(' ')[0];
+  const navItems = [
+    { label: 'Dashboard', icon: LayoutDashboard },
+    { label: 'Items', icon: CreditCard },
+    { label: 'Courses', icon: BookOpen },
+    ...(repCourses.length ? [{ label: 'Course Rep', icon: ShieldCheck }] : []),
+    { label: 'Receipts', icon: ReceiptText },
+    { label: 'Support', icon: MessageSquare },
+    { label: 'Account', icon: UserRound },
+  ];
+
   return (
-    <DashShell title={`Hello, ${profile.full_name.split(' ')[0]}`} sub="Pay what you owe and keep your receipts in one place.">
-      {repCourses.length > 0 && <div className="panel"><h3>Course rep</h3><p>You are the course rep for {repCourses.map((c) => c.code).join(', ')}. Your lecturer can choose you to receive a collection.</p></div>}
-      <Tabs tabs={['To pay', 'Receipts', 'My courses', 'Support', 'Account']} value={tab} onChange={setTab} />
-      {tab === 'To pay' ? (
-        <>
-          {paying && <PayPanel item={paying} onClose={() => setPaying(null)} />}
-          {toPay === null ? <p>Loading...</p> : <ItemList items={toPay} paidIds={paidIds} onPay={setPaying} empty="Nothing to pay right now. Join your courses under My courses to see items published by your lecturers." />}
-        </>) : tab === 'Receipts' ? (
-        <PaymentList rows={paid} mode="paid" empty="No receipts yet. Once you pay for an item, your receipt and QR code appear here." />
-        ) : tab === 'My courses' ? <CoursesTab /> : tab === 'Support' ? <SupportInbox /> : <StudentAccount />}
-    </DashShell>
+    <div className="dashboard-page dashboard-page--white student-portal">
+      <aside className={`student-sidebar${sidebarOpen ? ' is-open' : ''}`} aria-label="Student navigation">
+        <div className="student-brand"><Logo /><span>Student portal</span></div>
+        <nav className="student-nav" aria-label="Dashboard sections">
+          {navItems.map(({ label, icon: Icon }) => (
+            <button type="button" key={label} className={`student-nav-link${tab === label ? ' is-active' : ''}`} aria-current={tab === label ? 'page' : undefined} onClick={() => { navigation.navigate(label); setSidebarOpen(false); }}>
+              <Icon size={19} aria-hidden="true" /><span>{label}</span>
+              {label === 'Items' && unpaidItems.length > 0 && <b>{unpaidItems.length}</b>}
+            </button>
+          ))}
+        </nav>
+        <div className="student-sidebar-promo">
+          <Building2 size={26} aria-hidden="true" />
+          <b>One place for campus payments</b>
+          <span>Join your courses and stay up to date with class items.</span>
+        </div>
+        <Link to="/" className="student-logout"><ExternalLink size={17} aria-hidden="true" />Public site</Link>
+        <PortalAccountFooter
+          onMyAccount={() => { navigation.navigate('Account'); setSidebarOpen(false); }}
+          onLogout={() => signOut(auth)}
+        />
+      </aside>
+      {sidebarOpen && <button type="button" className="student-sidebar-backdrop" aria-label="Close navigation" onClick={() => setSidebarOpen(false)} />}
+      <div className="student-workspace">
+        <header className="student-topbar">
+          <div className="student-topbar-left">
+            <button type="button" className="student-menu-button" aria-label={sidebarOpen ? 'Close navigation' : 'Open navigation'} aria-expanded={sidebarOpen} onClick={() => setSidebarOpen((open) => !open)}>
+              {sidebarOpen ? <X size={20} aria-hidden="true" /> : <Menu size={20} aria-hidden="true" />}
+            </button>
+            <div className="student-campus-context">
+              <Building2 size={18} aria-hidden="true" />
+              <span><b>{institution.school?.short_name || institution.school?.name || 'Your institution'}</b><small>{institution.department?.name || 'Academic profile'}</small></span>
+            </div>
+          </div>
+          <div className="student-topbar-right">
+            <AlertsBell />
+            <div className="student-topbar-profile">
+              <div className="student-avatar" aria-hidden="true">{profile.full_name.split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase()}</div>
+              <span><b>{profile.full_name}</b></span>
+              <span className="student-role-badge"><GraduationCap size={15} aria-hidden="true" />Student</span>
+            </div>
+          </div>
+        </header>
+        <main className="student-main" aria-busy={navigation.loading}>
+          <PortalNavigationLoader active={navigation.loading} label={`Loading ${tab.toLowerCase()}…`} />
+          {dashboardError && <p className="error student-dashboard-error" role="alert">{dashboardError} <button type="button" className="student-inline-button" onClick={load}>Try again</button></p>}
+          {institutionError && <p className="error student-dashboard-error" role="alert">{institutionError}</p>}
+          {paying && <div className="student-payment-panel"><PayPanel item={paying} onClose={() => setPaying(null)} /></div>}
+
+          {tab === 'Dashboard' ? (
+            <>
+              <div className="student-welcome-grid">
+                <section className="student-welcome-card">
+                  <div className="student-welcome-copy">
+                    <span className="student-role-badge"><GraduationCap size={15} aria-hidden="true" />Student portal</span>
+                    <h1>Welcome back, {firstName}!</h1>
+                    <p>Stay on top of your course payments and receipts.</p>
+                  </div>
+                  <div className="student-welcome-art" aria-hidden="true"><BookOpen size={84} strokeWidth={1.2} /><GraduationCap size={46} strokeWidth={1.4} /></div>
+                </section>
+                <section className="student-balance-card" aria-label="Outstanding payment balance">
+                  <span><NairaIcon />Outstanding balance</span>
+                  <b>{toPay === null ? '—' : naira(outstandingKobo)}</b>
+                  <small>{toPay === null ? 'Checking your items' : unpaidItems.length ? `${unpaidItems.length} item${unpaidItems.length === 1 ? '' : 's'} available to pay` : 'No outstanding items'}</small>
+                  <CheckCircle2 className="student-balance-check" size={38} aria-hidden="true" />
+                </section>
+              </div>
+
+              <div className="student-stats">
+                <article><span><NairaIcon />Total paid</span><b>{paid === null ? '—' : naira(paidKobo)}</b><small>{paidRows.length} confirmed transaction{paidRows.length === 1 ? '' : 's'}</small></article>
+                <article><span><CheckCircle2 size={18} aria-hidden="true" />Paid items</span><b>{paid === null ? '—' : paidRows.length}</b><small>Confirmed by your payment provider</small></article>
+                <article><span><CreditCard size={18} aria-hidden="true" />Items to pay</span><b>{toPay === null ? '—' : unpaidItems.length}</b><small>{refreshing ? 'Updating your items…' : unpaidItems.length ? 'Join courses to see class items' : 'You are all caught up'}</small></article>
+                <article><span><ReceiptText size={18} aria-hidden="true" />Receipts</span><b>{paid === null ? '—' : paidRows.length}</b><small>Available in your receipts</small></article>
+              </div>
+
+              {repCourses.length > 0 && <div className="student-rep-note"><GraduationCap size={18} aria-hidden="true" /><span>You are a course rep for {repCourses.map((course) => course.code).join(', ')}.</span></div>}
+
+              <div className="student-dashboard-grid">
+                <section className="student-card student-course-card">
+                  <div className="student-card-heading"><div><span className="student-eyebrow">COURSE ENROLMENT</span><h2>Courses to join</h2></div><button type="button" className="student-text-action" onClick={() => navigation.navigate('Courses')}>View all <ArrowRight size={15} aria-hidden="true" /></button></div>
+                  <CoursesTab compact onEnrollmentChanged={load} onBrowseCourses={() => navigation.navigate(profile.cohort_id ? 'Courses' : 'Account')} />
+                </section>
+                <section className="student-card student-items-card">
+                  <div className="student-card-heading"><div><span className="student-eyebrow">PAYMENT ITEMS</span><h2>To pay</h2></div><button type="button" className="student-text-action" onClick={() => navigation.navigate('Items')}>View all <ArrowRight size={15} aria-hidden="true" /></button></div>
+                  {toPay === null ? <p role="status">Loading your items...</p> : (
+                    <ItemList items={unpaidItems.slice(0, 3)} paidIds={paidIds} onPay={setPaying} empty="No items to pay right now. Join a course above to see items published for your class." />
+                  )}
+                </section>
+                <section className="student-card student-recent-card">
+                  <div className="student-card-heading"><div><span className="student-eyebrow">PAYMENT HISTORY</span><h2>Recent transactions</h2></div><button type="button" className="student-text-action" onClick={() => navigation.navigate('Receipts')}>View receipts <ArrowRight size={15} aria-hidden="true" /></button></div>
+                  {paid === null ? <p role="status">Loading recent payments...</p> : paidRows.length === 0 ? <Empty>No confirmed payments yet.</Empty> : (
+                    <ul className="student-transaction-list">{paidRows.slice(0, 4).map((payment) => (
+                      <li key={payment.id}>
+                        <div><b>{payment.item?.title || 'Payment'}</b><small>{payment.paid_at ? new Date(payment.paid_at).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' }) : 'Date unavailable'}</small></div>
+                        <strong className="currency">{naira(payment.total_kobo)}</strong>
+                        <span className="student-paid-badge"><CheckCircle2 size={14} aria-hidden="true" />Paid</span>
+                        <Link to={`/receipt/${payment.id}`} aria-label={`View receipt for ${payment.item?.title || 'payment'}`}><ReceiptText size={17} aria-hidden="true" /></Link>
+                      </li>
+                    ))}</ul>
+                  )}
+                </section>
+                <section className="student-card student-institution-card">
+                  <div className="student-card-heading"><div><span className="student-eyebrow">YOUR DETAILS</span><h2>Your institution</h2></div><Building2 size={20} aria-hidden="true" /></div>
+                  <b>{institution.school?.name || 'Institution details'}</b>
+                  <p>{institution.department?.name || 'Add your academic details to complete your profile.'}</p>
+                  <div className="student-identifiers">
+                    <span>Matric number<b>{profile.matric_number || 'Not added'}</b></span>
+                    <span>Level<b>{profile.level || 'Not set'}</b></span>
+                  </div>
+                  <button type="button" className="student-text-action" onClick={() => navigation.navigate('Account')}>Manage account <ArrowRight size={15} aria-hidden="true" /></button>
+                </section>
+                <section className="student-card student-quick-card">
+                  <div className="student-card-heading"><div><span className="student-eyebrow">SHORTCUTS</span><h2>Quick actions</h2></div></div>
+                  <div className="student-quick-actions">
+                    <button type="button" onClick={() => navigation.navigate('Items')}><CreditCard size={20} aria-hidden="true" /><span>Make payment</span></button>
+                    <button type="button" onClick={() => navigation.navigate('Receipts')}><ReceiptText size={20} aria-hidden="true" /><span>View receipts</span></button>
+                    <button type="button" onClick={() => navigation.navigate('Courses')}><BookOpen size={20} aria-hidden="true" /><span>View courses</span></button>
+                    <button type="button" onClick={() => navigation.navigate('Support')}><MessageSquare size={20} aria-hidden="true" /><span>Get help</span></button>
+                  </div>
+                </section>
+              </div>
+            </>
+          ) : (
+            <section className="student-card student-tab-content">
+              <div className="student-tab-heading">
+                <div><span className="student-eyebrow">STUDENT PORTAL</span><h1>{tab === 'Items' ? 'Items to pay' : tab}</h1></div>
+                {tab === 'Items' && <button type="button" className="student-text-action" onClick={load}>Refresh items <ArrowRight size={15} aria-hidden="true" /></button>}
+              </div>
+              {tab === 'Items' ? (
+                toPay === null ? <p role="status">Loading your items...</p> : <ItemList items={unpaidItems} paidIds={paidIds} onPay={setPaying} empty="Nothing to pay right now. Join your courses to see items published by your lecturers." />
+              ) : tab === 'Receipts' ? (
+                paid === null ? <p role="status">Loading receipts...</p> : <PaymentList rows={paidRows} mode="paid" empty="No receipts yet. Once you pay for an item, your receipt and QR code appear here." />
+              ) : tab === 'Courses' ? (
+                <CoursesTab onEnrollmentChanged={load} />
+              ) : tab === 'Course Rep' ? (
+                <CourseRepDashboard courses={repCourses} />
+              ) : tab === 'Support' ? <SupportInbox onNavigate={navigation.navigate} /> : <StudentAccount />}
+            </section>
+          )}
+        </main>
+        <footer className="student-footer"><span>© {new Date().getFullYear()} Swint. All rights reserved.</span><span><CheckCircle2 size={14} aria-hidden="true" />Secure student payments</span></footer>
+      </div>
+      <SupportAgentButton onClick={() => { navigation.navigate('Support'); setSidebarOpen(false); }} />
+    </div>
   );
 }
 
@@ -166,6 +578,7 @@ function LecturerAccount() {
   };
 
   return (
+    <CaptureProtection label={profile.full_name} className="lecturer-profile-protected">
     <section className="panel">
       <h2>Academic profile</h2>
       <p>Your current institution is <b>{schools.find((school) => school.id === profile.school_id)?.name || 'loading...'}</b>.</p>
@@ -201,6 +614,7 @@ function LecturerAccount() {
         <button className="btn btn-primary" disabled={busy || !changed || !academicUnitId || !departmentId}>{busy ? 'Saving...' : 'Save academic profile'}</button>
       </form>
     </section>
+    </CaptureProtection>
   );
 }
 
@@ -324,17 +738,46 @@ function CourseTargetEditor({ course, programmes, onChanged }) {
 
 export function Lecturer() {
   const { profile } = useAuth();
-  const [tab, setTab] = useState('Items');
+  const [tab, setTab] = useState('Dashboard');
+  const navigation = usePortalNavigation(tab, setTab);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [courses, setCourses] = useState(null);
+  const [coursesError, setCoursesError] = useState('');
   const [reps, setReps] = useState({});
   const [pendingReps, setPendingReps] = useState({});
   const [repLoadError, setRepLoadError] = useState('');
   const [repQueryError, setRepQueryError] = useState('');
   const [items, setItems] = useState([]);
+  const [itemStats, setItemStats] = useState({});
+  const [itemStatsLoading, setItemStatsLoading] = useState(false);
+  const [itemStatsError, setItemStatsError] = useState('');
+  const [itemsError, setItemsError] = useState('');
+  const [selectedItem, setSelectedItem] = useState(null);
   const [programmes, setProgrammes] = useState(null);
   const [cohorts, setCohorts] = useState(null);
   const [f, setF] = useState({ code: '', title: '', programme_id: '', cohort_id: '' });
   const [err, setErr] = useState('');
+  const [institution, setInstitution] = useState({ school: null, department: null });
+  const [institutionError, setInstitutionError] = useState('');
+  const [avatarUrl, setAvatarUrl] = useState('');
+  useEffect(() => {
+    let active = true;
+    let timer;
+    const loadAvatar = async () => {
+      if (!profile.avatar_path) { setAvatarUrl(''); return; }
+      try {
+        const { data, error } = await sb.storage.from('profile-photos').createSignedUrl(profile.avatar_path, 3600);
+        if (error) throw error;
+        if (active) setAvatarUrl(data.signedUrl);
+      } catch (error) {
+        console.error('Could not load the lecturer profile photo:', error);
+        if (active) setAvatarUrl('');
+      }
+    };
+    loadAvatar();
+    timer = window.setInterval(loadAvatar, 50 * 60 * 1000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [profile.avatar_path]);
   const load = useCallback(async () => {
     const pendingRequest = invokeFunction('list-course-rep-invitations', {})
       .then((data) => ({ data }))
@@ -346,7 +789,52 @@ export function Lecturer() {
       sb.from('items').select(ITEM_COLS).eq('created_by', profile.id).order('created_at', { ascending: false }),
       pendingRequest,
     ]);
-    setCourses(c.data || []); setItems(i.data || []);
+    if (c.error) {
+      setCourses([]);
+      setCoursesError(`Could not load your courses: ${c.error.message}`);
+    } else {
+      setCourses(c.data || []);
+      setCoursesError('');
+    }
+    if (i.error) {
+      setItems([]);
+      setItemsError(`Could not load your items: ${i.error.message}`);
+      setItemStats({});
+      setItemStatsError('');
+      setItemStatsLoading(false);
+    } else {
+      const ownedItems = i.data || [];
+      setItems(ownedItems);
+      setItemsError('');
+      if (!ownedItems.length) {
+        setItemStats({});
+        setItemStatsError('');
+        setItemStatsLoading(false);
+      } else {
+        setItemStatsLoading(true);
+        setItemStatsError('');
+        try {
+          const payments = await fetchAllPages(() => sb.from('payments')
+            .select('item_id,payer_id,amount_kobo')
+            .in('item_id', ownedItems.map((item) => item.id))
+            .eq('status', 'success'));
+          const stats = {};
+          for (const payment of payments) {
+            if (!stats[payment.item_id]) stats[payment.item_id] = { payers: new Set(), amount_kobo: 0 };
+            stats[payment.item_id].payers.add(payment.payer_id);
+            stats[payment.item_id].amount_kobo += Number(payment.amount_kobo || 0);
+          }
+          setItemStats(Object.fromEntries(Object.entries(stats).map(([id, value]) => [
+            id, { count: value.payers.size, amount_kobo: value.amount_kobo },
+          ])));
+        } catch (statsError) {
+          setItemStats({});
+          setItemStatsError(`Could not load item payment summaries: ${statsError.message}`);
+        } finally {
+          setItemStatsLoading(false);
+        }
+      }
+    }
     if (r.error) {
       setRepQueryError(`Could not load active course reps: ${r.error.message}`);
       setReps({});
@@ -396,6 +884,29 @@ export function Lecturer() {
       });
     return () => { active = false; };
   }, [f.programme_id]);
+  useEffect(() => {
+    let active = true;
+    if (!profile.school_id) {
+      setInstitution({ school: null, department: null });
+      setInstitutionError('');
+      return () => { active = false; };
+    }
+    Promise.all([
+      sb.from('schools').select('name,short_name').eq('id', profile.school_id).maybeSingle(),
+      profile.department_id
+        ? sb.from('departments').select('name').eq('id', profile.department_id).maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
+    ]).then(([schoolResult, departmentResult]) => {
+      if (!active) return;
+      if (schoolResult.error) throw schoolResult.error;
+      if (departmentResult.error) throw departmentResult.error;
+      setInstitution({ school: schoolResult.data, department: departmentResult.data });
+      setInstitutionError('');
+    }).catch((loadError) => {
+      if (active) setInstitutionError(`Could not load institution details: ${loadError.message}`);
+    });
+    return () => { active = false; };
+  }, [profile.department_id, profile.school_id]);
   if (!profile.approved) return (
     <DashShell title="Waiting for approval" sub="A Swint' administrator is checking your lecturer account.">
       <Empty>You can start as soon as you are approved. Until then you cannot create items or collect payments.</Empty>
@@ -415,25 +926,98 @@ export function Lecturer() {
     if (error) setErr(error.code === '23505' ? 'You already added a course with this code.' : `Could not add the course: ${error.message}`);
     else { setF({ ...f, code: '', title: '' }); load(); }
   };
-  const close = async (id) => { await sb.from('items').update({ status: 'closed' }).eq('id', id); load(); };
+  const close = async (id) => {
+    const { error } = await sb.from('items').update({ status: 'closed' }).eq('id', id);
+    if (error) setItemsError(`Could not close the item: ${error.message}`);
+    else load();
+  };
+  const navItems = [
+    { label: 'Dashboard', icon: LayoutDashboard },
+    { label: 'Items', icon: CreditCard },
+    { label: 'Courses', icon: BookOpen },
+    { label: 'Course reps', icon: GraduationCap },
+    { label: 'Academic directory', icon: Building2 },
+    { label: 'Payments', icon: CircleDollarSign },
+    { label: 'Verify / Scan', icon: CheckCircle2 },
+    { label: 'Support', icon: MessageSquare },
+    { label: 'Account', icon: UserRound },
+  ];
+  const initials = (profile.full_name || 'Lecturer').trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase();
   return (
-    <DashShell title="Lecturer space" sub="Add courses, appoint a course rep for each, and publish what students pay for.">
-      <Tabs tabs={['Items', 'Courses', 'Course reps', 'Academic directory', 'Payments', 'Verify / Scan', 'Support', 'Account']} value={tab} onChange={setTab} />
-      {tab === 'Academic directory' ? <LecturerAcademicDirectory /> : tab === 'Account' ? <LecturerAccount /> : tab === 'Verify / Scan' ? <LecturerVerify /> : tab === 'Support' ? <SupportInbox /> : courses === null ? <p>Loading...</p> : tab === 'Payments' ? <Received /> : tab === 'Courses' ? (
+    <div className={`dashboard-page dashboard-page--white lecturer-portal${sidebarOpen ? ' lecturer-sidebar-open' : ''}`}>
+      {sidebarOpen && <button type="button" className="lecturer-sidebar-backdrop" aria-label="Close navigation" onClick={() => setSidebarOpen(false)} />}
+      <aside className={`lecturer-sidebar${sidebarOpen ? ' is-open' : ''}`} aria-label="Lecturer navigation">
+        <div className="lecturer-brand"><Logo /><span>LECTURER SPACE</span></div>
+        <nav className="lecturer-nav" aria-label="Dashboard sections">
+          {navItems.map(({ label, icon: Icon }) => (
+            <button type="button" key={label} className={`lecturer-nav-link${tab === label ? ' is-active' : ''}`} aria-current={tab === label ? 'page' : undefined} onClick={() => { navigation.navigate(label); setSidebarOpen(false); setSelectedItem(null); }}>
+              <Icon size={18} aria-hidden="true" /><span>{label}</span>
+            </button>
+          ))}
+        </nav>
+        <div className="lecturer-sidebar-promo"><BookOpen size={25} aria-hidden="true" /><b>Teach. Organise. Collect.</b><span>Manage course items and payments in one place.</span></div>
+        <Link to="/" className="lecturer-sidebar-utility"><ExternalLink size={16} aria-hidden="true" />Public site</Link>
+        <PortalAccountFooter
+          onMyAccount={() => { navigation.navigate('Account'); setSidebarOpen(false); setSelectedItem(null); }}
+          onLogout={() => signOut(auth)}
+        />
+      </aside>
+      <div className="lecturer-workspace">
+        <header className="lecturer-topbar">
+          <div className="lecturer-topbar-left">
+            <button type="button" className="lecturer-menu-button" aria-label={sidebarOpen ? 'Close navigation' : 'Open navigation'} aria-expanded={sidebarOpen} onClick={() => setSidebarOpen((open) => !open)}>
+              {sidebarOpen ? <X size={20} aria-hidden="true" /> : <Menu size={20} aria-hidden="true" />}
+            </button>
+            <div className="student-campus-context"><Building2 size={18} aria-hidden="true" /><span><b>{institution.school?.short_name || institution.school?.name || 'Your institution'}</b><small>{institution.department?.name || 'Lecturer account'}</small></span></div>
+          </div>
+          <div className="lecturer-topbar-right">
+            <AlertsBell />
+            <div className="lecturer-topbar-profile">
+              {avatarUrl ? <img className="lecturer-avatar" src={avatarUrl} alt="" /> : <span className="lecturer-avatar" aria-hidden="true">{initials}</span>}
+              <span><b>{profile.full_name}</b></span>
+              <span className="student-role-badge"><GraduationCap size={15} aria-hidden="true" />Lecturer</span>
+            </div>
+          </div>
+        </header>
+        <main className="lecturer-main" aria-busy={navigation.loading}>
+          <PortalNavigationLoader active={navigation.loading} label={`Loading ${tab.toLowerCase()}…`} />
+          {institutionError && <p className="error student-dashboard-error" role="alert">{institutionError}</p>}
+          {tab === 'Dashboard' ? (
+            courses === null ? <p role="status">Loading your lecturer dashboard…</p> : (
+              <>
+                {coursesError && <p className="error student-dashboard-error" role="alert">{coursesError} <button type="button" className="student-inline-button" onClick={load}>Try again</button></p>}
+                <LecturerOverview profile={profile} courses={courses} items={items} itemStats={itemStats} itemStatsLoading={itemStatsLoading} itemStatsError={itemStatsError} onNavigate={navigation.navigate} />
+              </>
+            )
+          ) : (
+            <section className="student-card lecturer-section-card">
+              <div className="student-tab-heading lecturer-section-heading">
+                <div><span className="student-eyebrow">LECTURER SPACE</span><h1>{tab}</h1></div>
+                {tab === 'Items' && <button type="button" className="student-text-action" onClick={load}>Refresh items <ArrowRight size={15} aria-hidden="true" /></button>}
+              </div>
+              {institutionError && <p className="error" role="alert">{institutionError}</p>}
+              {coursesError && <p className="error" role="alert">{coursesError} <button type="button" className="student-inline-button" onClick={load}>Try again</button></p>}
+              {tab === 'Academic directory' ? <LecturerAcademicDirectory />
+                : tab === 'Account' ? <LecturerAccount />
+                  : tab === 'Verify / Scan' ? <LecturerVerify />
+                    : tab === 'Support' ? <SupportInbox onNavigate={navigation.navigate} />
+                      : courses === null ? <p role="status">Loading…</p>
+                        : tab === 'Payments' ? <Received items={items} />
+                          : tab === 'Courses' ? (
         <>
           {programmes?.length === 0 && <p className="note">No programmes are listed under your department yet. Ask a Super Admin to add programmes and class/cohort entries in Academic directory.</p>}
-          <form onSubmit={addCourse} className="inline-form">
+          <form onSubmit={addCourse} className="inline-form lecturer-course-form">
             <input className="input" placeholder="Code, e.g. CSC 301" value={f.code} onChange={(e) => setF({ ...f, code: e.target.value })} required />
             <input className="input" placeholder="Course title" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} required />
-            <select className="input" aria-label="Programme" value={f.programme_id} onChange={(e) => setF({ ...f, programme_id: e.target.value, cohort_id: '' })} disabled={programmes === null || !programmes?.length} required>
+            <select className="input lecturer-course-select" aria-label="Programme" value={f.programme_id} onChange={(e) => setF({ ...f, programme_id: e.target.value, cohort_id: '' })} disabled={programmes === null || !programmes?.length} required>
               <option value="">{programmes === null ? 'Loading programmes...' : programmes.length ? 'Select programme' : 'No programmes listed'}</option>
               {(programmes || []).map((programme) => <option key={programme.id} value={programme.id}>{programme.name}</option>)}
             </select>
-            <select className="input" aria-label="Class or cohort" value={f.cohort_id} onChange={(e) => setF({ ...f, cohort_id: e.target.value })} disabled={!f.programme_id || cohorts === null || !cohorts?.length} required>
+            <select className="input lecturer-course-select" aria-label="Class or cohort" value={f.cohort_id} onChange={(e) => setF({ ...f, cohort_id: e.target.value })} disabled={!f.programme_id || cohorts === null || !cohorts?.length} required>
               <option value="">{!f.programme_id ? 'Choose a programme first' : cohorts === null ? 'Loading classes...' : cohorts.length ? 'Select class / cohort' : 'No classes listed'}</option>
               {(cohorts || []).map((cohort) => <option key={cohort.id} value={cohort.id}>{cohort.name}</option>)}
             </select>
-            <button className="btn btn-primary" disabled={programmes === null || !programmes?.length}>Add course</button>
+            <button className="btn btn-primary lecturer-add-course" disabled={programmes === null || !programmes?.length}>Add course</button>
           </form>
           <p className="note">Each course targets one class/cohort. Existing payment items keep the cohort they were published for; remove the course rep before changing a course target.</p>
           {err && <p className="error" role="alert">{err}</p>}
@@ -455,12 +1039,28 @@ export function Lecturer() {
             {repLoadError && <p className="error" role="alert">{repLoadError}</p>}
             <ul className="rows">{courses.map((c) => <RepRow key={c.id} course={c} rep={reps[c.id]} pending={pendingReps[c.id]} hasRepError={Boolean(repQueryError)} onChanged={load} />)}</ul>
           </>)) : (
-        courses.length === 0 ? <Empty>Add a course first. Every item belongs to one of your courses.</Empty> : (
+        selectedItem ? <ItemPaidStudents item={selectedItem} onBack={() => setSelectedItem(null)} /> : courses.length === 0 ? <Empty>Add a course first. Every item belongs to one of your courses.</Empty> : (
           <>
             <ItemForm key={courses.length} courses={courses} reps={reps} courseRequired onCreated={load} />
             <h2>Your items</h2>
-            <ItemList items={items} onClose={close} empty="You have not published any items yet." />
+            {itemsError && <p className="error" role="alert">{itemsError}</p>}
+            {itemStatsError && <p className="error" role="alert">{itemStatsError}</p>}
+            <ItemList
+              items={items}
+              onClose={close}
+              onViewPaid={setSelectedItem}
+              paymentStats={itemStats}
+              paymentStatsLoading={itemStatsLoading}
+              paymentStatsError={Boolean(itemStatsError)}
+              empty="You have not published any items yet."
+            />
           </>))}
-    </DashShell>
+            </section>
+          )}
+        </main>
+        <footer className="lecturer-footer"><span>© {new Date().getFullYear()} Swint. All rights reserved.</span><span><CheckCircle2 size={14} aria-hidden="true" />Lecturer workspace</span></footer>
+      </div>
+      <SupportAgentButton onClick={() => { navigation.navigate('Support'); setSidebarOpen(false); }} />
+    </div>
   );
 }

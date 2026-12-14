@@ -11,6 +11,8 @@ import Receipt from './pages/Receipt.jsx';
 import VerifyQr from './pages/VerifyQr.jsx';
 import { Signup, Login, VerifyEmail, ForgotPassword } from './pages/Auth.jsx';
 import AcceptCourseRep from './pages/AcceptCourseRep.jsx';
+import AcceptInstitutionAdmin from './pages/AcceptInstitutionAdmin.jsx';
+import InstitutionAdmin from './pages/InstitutionAdmin.jsx';
 
 // One entry point for everyone: send each person to their own space.
 function Dashboard() {
@@ -37,6 +39,7 @@ export default function App() {
         <Route path="/login" element={<Login />} />
         <Route path="/verify-email" element={<VerifyEmail />} />
         <Route path="/accept-course-rep" element={<Guard><AcceptCourseRep /></Guard>} />
+        <Route path="/accept-institution-admin" element={<AcceptInstitutionAdmin />} />
         <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="/onboarding" element={ready && user && !needsOnboarding ? <Navigate to="/dashboard" replace /> : <Onboarding />} />
         <Route path="/dashboard" element={<Guard><Dashboard /></Guard>} />
@@ -47,6 +50,7 @@ export default function App() {
         <Route path="/student" element={<Guard roles={['student']}><Student /></Guard>} />
         <Route path="/lecturer" element={<Guard roles={['lecturer']}><Lecturer /></Guard>} />
         <Route path="/admin" element={<Guard roles={['super_admin']}><Admin /></Guard>} />
+        <Route path="/institution-admin" element={<Guard roles={['institution_admin']}><InstitutionAdmin /></Guard>} />
       </Routes>
     </>
   );
