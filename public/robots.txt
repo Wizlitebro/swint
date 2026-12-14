@@ -1,0 +1,14 @@
+User-agent: *
+Allow: /
+Disallow: /student
+Disallow: /lecturer
+Disallow: /admin
+Disallow: /institution-admin
+Disallow: /dashboard
+Disallow: /onboarding
+Disallow: /pay/
+Disallow: /receipt/
+Disallow: /shared-receipt/
+Disallow: /verify
+
+Sitemap: https://swint-2027.web.app/sitemap.xml
