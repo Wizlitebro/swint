@@ -23,7 +23,7 @@ export default function PaymentList({ rows, mode, empty }) {
             <div className="payment-copy"><b>{item?.title}</b>
               <span>{mode === 'received' ? `${p.student_name || p.payer_name || 'Student'} · ` : ''}<span className="badge">{p.status || 'unknown'}</span> · <span className="mono">{p.tx_code}</span> · {p.paid_at ? new Date(p.paid_at).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' }) : 'No payment date'}</span>
               <div className="payment-details">
-                {mode === 'received' && p.matric_number && <small>Matric: {p.matric_number}</small>}
+                {mode === 'received' && p.matric_number && <small>Student ID: {p.matric_number}</small>}
                 {mode === 'received' && p.provider && <small className="payment-list-provider">Provider: <PaymentProviderLogo provider={p.provider} className="payment-provider-logo--compact" /></small>}
                 {mode === 'received' && p.provider_ref && <small>Ref: {p.provider_ref}</small>}
                 {mode === 'received' && p.flag && <small>Review: {p.flag}</small>}

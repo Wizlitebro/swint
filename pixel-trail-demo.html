@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#070b0a">
+    <title>Pixel Trail | Canvas Interaction Demo</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        background: #070b0a;
+        color: #e6edf3;
+        font-synthesis: none;
+        text-rendering: optimizeLegibility;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        min-width: 320px;
+        min-height: 100vh;
+        min-height: 100dvh;
+        margin: 0;
+        overflow: hidden;
+        background:
+          radial-gradient(ellipse at 50% 42%, rgba(14, 68, 41, 0.2), transparent 46%),
+          linear-gradient(145deg, #090e0c 0%, #070b0a 52%, #0a100d 100%);
+      }
+
+      body::before {
+        position: fixed;
+        z-index: 0;
+        inset: 0;
+        background-image:
+          linear-gradient(rgba(255, 255, 255, 0.018) 1px, transparent 1px),
+          linear-gradient(90deg, rgba(255, 255, 255, 0.018) 1px, transparent 1px);
+        background-size: 40px 40px;
+        content: "";
+        mask-image: radial-gradient(ellipse at center, #000 8%, transparent 85%);
+        pointer-events: none;
+      }
+
+      #pixel-canvas {
+        position: fixed;
+        z-index: 1;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+      }
+
+      main {
+        position: relative;
+        z-index: 2;
+        display: grid;
+        min-height: 100vh;
+        min-height: 100dvh;
+        padding: 24px;
+        place-items: center;
+      }
+
+      .card {
+        width: min(100%, 560px);
+        padding: clamp(28px, 6vw, 48px);
+        border: 1px solid rgba(139, 148, 158, 0.2);
+        border-radius: 20px;
+        background: rgba(13, 18, 16, 0.9);
+        box-shadow: 0 24px 90px rgba(0, 0, 0, 0.42), inset 0 1px rgba(255, 255, 255, 0.035);
+        text-align: center;
+      }
+
+      .eyebrow {
+        display: inline-flex;
+        align-items: center;
+        gap: 9px;
+        margin: 0 0 22px;
+        color: #8b949e;
+        font-size: 0.72rem;
+        font-weight: 650;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+      }
+
+      .eyebrow::before {
+        width: 8px;
+        height: 8px;
+        border-radius: 2px;
+        background: #26a641;
+        box-shadow: 0 0 14px rgba(38, 166, 65, 0.7);
+        content: "";
+      }
+
+      h1 {
+        margin: 0;
+        font-size: clamp(2.15rem, 7vw, 3.5rem);
+        font-weight: 680;
+        letter-spacing: -0.065em;
+        line-height: 1.05;
+      }
+
+      .description {
+        max-width: 410px;
+        margin: 19px auto 0;
+        color: #a1aab4;
+        font-size: 1rem;
+        line-height: 1.7;
+      }
+
+      .button {
+        min-height: 46px;
+        margin-top: 28px;
+        padding: 0 20px;
+        border: 1px solid rgba(57, 211, 83, 0.6);
+        border-radius: 9px;
+        background: #238636;
+        color: #fff;
+        font: inherit;
+        font-size: 0.92rem;
+        font-weight: 650;
+        cursor: pointer;
+        transition: background 160ms ease, border-color 160ms ease, transform 160ms ease;
+      }
+
+      .button:hover {
+        border-color: #39d353;
+        background: #2ea043;
+      }
+
+      .button:active {
+        transform: translateY(1px);
+      }
+
+      .button:focus-visible {
+        outline: 3px solid rgba(57, 211, 83, 0.5);
+        outline-offset: 3px;
+      }
+
+      .status {
+        min-height: 1.5em;
+        margin: 16px 0 0;
+        color: #8b949e;
+        font-size: 0.84rem;
+      }
+
+      .hint {
+        position: fixed;
+        z-index: 2;
+        right: 20px;
+        bottom: max(18px, env(safe-area-inset-bottom));
+        left: 20px;
+        margin: 0;
+        color: #7d858d;
+        font-size: 0.75rem;
+        letter-spacing: 0.02em;
+        text-align: center;
+        pointer-events: none;
+      }
+
+      @media (max-width: 480px) {
+        main {
+          padding: 20px;
+        }
+
+        .card {
+          border-radius: 16px;
+        }
+
+        .hint {
+          font-size: 0.68rem;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        *,
+        *::before,
+        *::after {
+          scroll-behavior: auto !important;
+          transition-duration: 0.01ms !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="pixel-canvas" aria-hidden="true"></canvas>
+    <main>
+      <section class="card" aria-labelledby="page-title">
+        <p class="eyebrow">Canvas interaction · 60 FPS</p>
+        <h1 id="page-title">Ideas, in motion.</h1>
+        <p class="description">
+          Move your cursor to light up a trail of GitHub-inspired pixels.
+          The canvas sits behind this card, so the text stays readable and every control remains interactive.
+        </p>
+        <button class="button" id="test-button" type="button">Test click-through</button>
+        <p class="status" id="status" aria-live="polite">Move your cursor, then try the button.</p>
+      </section>
+    </main>
+    <p class="hint">A quiet grid. A bright trail. Move to explore.</p>
+
+    <script>
+      (() => {
+        const canvas = document.querySelector("#pixel-canvas");
+        const context = canvas.getContext("2d", { alpha: true });
+        const status = document.querySelector("#status");
+        const testButton = document.querySelector("#test-button");
+        const palette = ["#0e4429", "#006d32", "#26a641", "#39d353"];
+        const spacing = 20;
+        const cellSize = 11;
+        const radius = 4;
+        const lifetime = 720;
+        const maxCells = 2600;
+        const cells = new Map();
+        const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+        let width = 0;
+        let height = 0;
+        let pixelRatio = 1;
+        let animationFrame = 0;
+        let previousPoint = null;
+        let lastHandledAt = 0;
+        let lastHandledX = -1;
+        let lastHandledY = -1;
+
+        function resizeCanvas() {
+          width = window.innerWidth;
+          height = window.innerHeight;
+          pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+          canvas.width = Math.round(width * pixelRatio);
+          canvas.height = Math.round(height * pixelRatio);
+          context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+          context.clearRect(0, 0, width, height);
+          requestDraw();
+        }
+
+        function rememberCell(column, row, intensity, now) {
+          if (intensity < 0.12) return;
+          const key = `${column}:${row}`;
+          const current = cells.get(key);
+          const remaining = current
+            ? current.intensity * Math.max(0, 1 - (now - current.bornAt) / lifetime)
+            : 0;
+          cells.set(key, {
+            x: column * spacing,
+            y: row * spacing,
+            intensity: Math.max(intensity, remaining),
+            bornAt: now
+          });
+          if (cells.size > maxCells) cells.delete(cells.keys().next().value);
+        }
+
+        function lightPath(from, to, now) {
+          const deltaX = to.x - from.x;
+          const deltaY = to.y - from.y;
+          const distance = Math.hypot(deltaX, deltaY);
+          const elapsed = Math.max(8, now - from.time);
+          const speedBoost = Math.min(0.35, (distance / elapsed) * 0.175);
+          const steps = Math.min(80, Math.max(1, Math.ceil(distance / (spacing * 0.45))));
+
+          for (let step = 0; step <= steps; step += 1) {
+            const progress = step / steps;
+            const x = from.x + deltaX * progress;
+            const y = from.y + deltaY * progress;
+            const centerColumn = Math.round(x / spacing);
+            const centerRow = Math.round(y / spacing);
+
+            for (let offsetX = -radius; offsetX <= radius; offsetX += 1) {
+              for (let offsetY = -radius; offsetY <= radius; offsetY += 1) {
+                const distanceInCells = Math.max(Math.abs(offsetX), Math.abs(offsetY));
+                const falloff = Math.max(0, 1 - distanceInCells / (radius + 0.4));
+                const intensity = falloff * (0.62 + speedBoost);
+                rememberCell(centerColumn + offsetX, centerRow + offsetY, intensity, now);
+              }
+            }
+          }
+        }
+
+        function draw(now) {
+          animationFrame = 0;
+          context.clearRect(0, 0, width, height);
+
+          for (const [key, cell] of cells) {
+            const progress = Math.min(1, (now - cell.bornAt) / lifetime);
+            const fade = (1 - progress) ** 2;
+            if (fade < 0.008) {
+              cells.delete(key);
+              continue;
+            }
+
+            const shade = cell.intensity > 0.76 ? 3
+              : cell.intensity > 0.52 ? 2
+                : cell.intensity > 0.3 ? 1 : 0;
+            context.globalAlpha = Math.min(0.78, cell.intensity * fade * 0.9);
+            context.fillStyle = palette[shade];
+            context.fillRect(cell.x - cellSize / 2, cell.y - cellSize / 2, cellSize, cellSize);
+          }
+
+          context.globalAlpha = 1;
+          if (cells.size > 0) requestDraw();
+        }
+
+        function requestDraw() {
+          if (!animationFrame && !reducedMotion.matches) {
+            animationFrame = window.requestAnimationFrame(draw);
+          }
+        }
+
+        function handleMove(event) {
+          if (reducedMotion.matches || event.pointerType === "touch") return;
+          const now = performance.now();
+          const x = event.clientX;
+          const y = event.clientY;
+
+          if (x === lastHandledX && y === lastHandledY && now - lastHandledAt < 12) return;
+          lastHandledX = x;
+          lastHandledY = y;
+          lastHandledAt = now;
+
+          const nextPoint = { x, y, time: now };
+          if (previousPoint) lightPath(previousPoint, nextPoint, now);
+          else lightPath(nextPoint, nextPoint, now);
+          previousPoint = nextPoint;
+          requestDraw();
+        }
+
+        window.addEventListener("pointermove", handleMove, { passive: true });
+        window.addEventListener("mousemove", handleMove, { passive: true });
+        window.addEventListener("resize", resizeCanvas, { passive: true });
+
+        reducedMotion.addEventListener("change", () => {
+          if (reducedMotion.matches) {
+            cells.clear();
+            if (animationFrame) window.cancelAnimationFrame(animationFrame);
+            animationFrame = 0;
+            context.clearRect(0, 0, width, height);
+          }
+        });
+
+        testButton.addEventListener("click", () => {
+          status.textContent = "Click-through works: the canvas is behind the page.";
+          testButton.textContent = "It works";
+        });
+
+        resizeCanvas();
+      })();
+    </script>
+  </body>
+</html>

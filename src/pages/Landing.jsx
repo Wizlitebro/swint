@@ -7,11 +7,12 @@ import HamburgerMenu from '../components/HamburgerMenu.jsx';
 import { sb } from '../supabase';
 import { useSiteSettings } from '../siteSettings.jsx';
 import { useAuth } from '../auth.jsx';
+import { isFederalPolytechnicNekede } from '../lib/institution.js';
 
 const steps = [
   ['Pick the item', 'Your lecturer publishes what is due, the price and the deadline, so you know exactly what you are paying for.'],
   ['Pay with Paystack or OPay', 'Complete payment on the provider’s secure checkout page. The money goes to your lecturer or the course rep they appointed.'],
-  ['The provider confirms', 'Swint waits for the payment provider to confirm the transaction. Returning from checkout alone is not enough.'],
+  ["The provider confirms", "Swint' waits for the payment provider to confirm the transaction. Returning from checkout alone is not enough."],
   ['Show your receipt', 'Keep your transaction ID and show the receipt QR code, which refreshes every 30 seconds.'],
 ];
 
@@ -20,7 +21,6 @@ const bankLogos = {
   GTBank: 'gtbank.svg',
   FirstBank: 'firstbank-official.svg',
   Moniepoint: 'moniepoint.svg',
-  'Federal Polytechnic Nekede': 'fpno-crest.png',
   OPay: 'opay.svg',
   Paystack: 'paystack.svg',
   Kuda: 'kuda.png',
@@ -34,6 +34,45 @@ const bankLogos = {
 
 const bankLogoLockups = new Set(['FirstBank', 'Moniepoint', 'OPay', 'Paystack']);
 
+function InstitutionLogo({ institution }) {
+  const isNekede = isFederalPolytechnicNekede(institution);
+  if (isNekede) {
+    return (
+      <>
+        <img src="/bank-logos/fpno-crest.png" alt="" loading="lazy" />
+        <span className="institution-logo-name">Federal Polytechnic Nekede</span>
+      </>
+    );
+  }
+
+  const usesUrl = institution.landing_logo_source === 'url' && institution.landing_logo_url;
+  const logoPath = usesUrl ? institution.landing_logo_url : institution.landing_logo_path;
+  return (
+    <>
+      {logoPath && (
+        <img
+          src={logoPath}
+          data-code-fallback={usesUrl ? institution.landing_logo_path || '' : ''}
+          alt={institution.landing_logo_alt || institution.name}
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={(event) => {
+            const fallback = event.currentTarget.dataset.codeFallback;
+            if (fallback) event.currentTarget.src = fallback;
+            else {
+              event.currentTarget.style.display = 'none';
+              event.currentTarget.nextElementSibling?.removeAttribute('hidden');
+            }
+          }}
+        />
+      )}
+      <span className="institution-logo-name" hidden={Boolean(logoPath)}>
+        {institution.short_name || institution.name}
+      </span>
+    </>
+  );
+}
+
 function TickerRow({ names, reverse = false }) {
   if (!names.length) return null;
   return (
@@ -43,6 +82,54 @@ function TickerRow({ names, reverse = false }) {
           <div className="bank-ticker-group" key={copy} aria-hidden={copy === 1}>
             {names.map((name) => (
               <span className="bank-logo" key={`${copy}-${name}`} title={name}>
+                <img
+                  className={bankLogoLockups.has(name) ? 'bank-logo-lockup' : ''}
+                  src={`/bank-logos/${bankLogos[name]}`}
+                  alt={bankLogoLockups.has(name) ? name : ''}
+                />
+                {!bankLogoLockups.has(name) && <span>{name}</span>}
+              </span>
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function InstitutionTickerRow({ institutions, reverse = false }) {
+  if (!institutions.length) return null;
+  return (
+    <div className="bank-ticker-row institution-ticker-row">
+      <div className={'bank-ticker-track' + (reverse ? ' reverse' : '')}>
+        {[0, 1].map((copy) => (
+          <div className="bank-ticker-group" key={copy} aria-hidden={copy === 1}>
+            {institutions.map((institution) => (
+              <span className={`bank-logo institution-logo${isFederalPolytechnicNekede(institution) ? ' institution-logo-nekede' : ''}`} key={`${copy}-${institution.id}`} title={institution.name}>
+                <InstitutionLogo institution={institution} />
+              </span>
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function MixedTickerRow({ institutions, banks, reverse = false }) {
+  if (!institutions.length && !banks.length) return null;
+  return (
+    <div className="bank-ticker-row mixed-ticker-row">
+      <div className={'bank-ticker-track' + (reverse ? ' reverse' : '')}>
+        {[0, 1].map((copy) => (
+          <div className="bank-ticker-group" key={copy} aria-hidden={copy === 1}>
+            {institutions.map((institution) => (
+              <span className={`bank-logo institution-logo${isFederalPolytechnicNekede(institution) ? ' institution-logo-nekede' : ''}`} key={`${copy}-institution-${institution.id}`} title={institution.name}>
+                <InstitutionLogo institution={institution} />
+              </span>
+            ))}
+            {banks.map((name) => (
+              <span className="bank-logo" key={`${copy}-bank-${name}`} title={name}>
                 <img
                   className={bankLogoLockups.has(name) ? 'bank-logo-lockup' : ''}
                   src={`/bank-logos/${bankLogos[name]}`}
@@ -173,7 +260,7 @@ function PaymentJourneyPreview() {
             <h3>{journeySteps[activeStep].label}</h3>
             <p>{[
               'Check the course, amount and due date before checkout.',
-              'Swint waits for the payment provider to confirm the transaction.',
+              "Swint' waits for the payment provider to confirm the transaction.",
               'Find the paid item, receipt reference and verification status in your dashboard.',
             ][activeStep]}</p>
             <button className="btn btn-ghost btn-sm journey-play" type="button" aria-pressed={playing}
@@ -198,7 +285,7 @@ function PaymentJourneyPreview() {
                 <div className="journey-provider-row"><img src="/bank-logos/paystack.svg" alt="Paystack" /><strong>₦1,500</strong></div>
                 <div className="journey-status-row">
                   <ShieldCheck size={19} aria-hidden="true" />
-                  <div><b>Awaiting confirmation</b><span>Swint checks Paystack's response before marking this paid.</span></div>
+                  <div><b>Awaiting confirmation</b><span>Swint' checks Paystack's response before marking this paid.</span></div>
                 </div>
                 <div className="journey-provider-foot"><Check size={14} aria-hidden="true" />Secure provider checkout</div>
               </div>
@@ -213,7 +300,7 @@ function PaymentJourneyPreview() {
                 <span className="journey-receipt-course">GST 111 · General Studies</span>
                 <div className="journey-receipt-total"><span>Amount paid</span><strong>₦1,500</strong></div>
                 <div className="journey-reference"><span>Reference · SW-8F2A1C</span><Copy size={14} aria-hidden="true" /></div>
-                <div className="journey-verified"><ShieldCheck size={14} aria-hidden="true" />Verified by Swint</div>
+                <div className="journey-verified"><ShieldCheck size={14} aria-hidden="true" />Verified by Swint'</div>
               </div>
             )}
             <span className="journey-disclaimer">Sample data · no payment is made</span>
@@ -233,6 +320,7 @@ export default function Landing() {
   const accountLabel = profile?.role === 'super_admin' ? 'Admin portal' : 'My account';
   const [testimonials, setTestimonials] = useState([]);
   const [testimonialsError, setTestimonialsError] = useState('');
+  const [institutions, setInstitutions] = useState([]);
   const [activeTestimonial, setActiveTestimonial] = useState(0);
   const [testimonialDirection, setTestimonialDirection] = useState('next');
   useEffect(() => {
@@ -257,6 +345,20 @@ export default function Landing() {
         console.error('Could not load campus testimonials:', error);
         setTestimonialsError('Campus stories are temporarily unavailable.');
       });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    sb.rpc('featured_institutions').then(({ data, error }) => {
+      if (!active) return;
+      if (error) {
+        console.error('Could not load featured institutions:', error);
+        setInstitutions([]);
+      } else {
+        setInstitutions(data || []);
+      }
+    });
     return () => { active = false; };
   }, []);
 
@@ -332,18 +434,32 @@ export default function Landing() {
             <a className="hero-preview-link" href="#preview">View payment preview <span aria-hidden="true">↓</span></a>
           </div>
           <div className="hero-art">
-            <img src={settings.illustrations.landing} alt="Swint' campus payment illustration." />
+            <img
+              src={settings.illustrations.landing}
+              alt="Swint' student mascot using a laptop beside a successful payment."
+              width="1152"
+              height="768"
+            />
           </div>
         </section>
 
-        {settings.banksEnabled && banks.length > 0 && (
+        {settings.banksEnabled && (institutions.length > 0 || banks.length > 0) && (
           <section className="bank-section" aria-label="Nigerian banks, payment providers and campus partners" data-reveal>
             <div className="wrap bank-intro">
-              <h2>Banks and campus payment methods<br></br> students are familiar with.</h2>
-              <p>Students can pay using their preferred banking or campus payment methods.</p>
+              <h2>Universities, Polytechnics and campus payment methods<br></br> students trust.</h2>
+              <p>See participating institutions and the familiar payment options available across campus.</p>
             </div>
-            <TickerRow names={banks} />
-            <TickerRow names={banks} reverse />
+            {institutions.length >= 7 ? (
+              <>
+                <InstitutionTickerRow institutions={institutions} />
+                <TickerRow names={banks} reverse />
+              </>
+            ) : (
+              <>
+                <MixedTickerRow institutions={institutions} banks={banks} />
+                <MixedTickerRow institutions={institutions} banks={banks} reverse />
+              </>
+            )}
           </section>
         )}
 

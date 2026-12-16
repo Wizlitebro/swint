@@ -7,6 +7,7 @@ import PaymentProviderLogo from './PaymentProviderLogo.jsx';
 const NAMES = { paystack: 'Paystack', opay: 'OPay' };
 export default function PayPanel({ item, onClose }) {
   const [fee, setFee] = useState(null);
+  const [successfulSales, setSuccessfulSales] = useState(0);
   const [paymentMethods, setPaymentMethods] = useState(null);
   const [provider, setProvider] = useState(item.providers[0]);
   const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
@@ -31,7 +32,8 @@ export default function PayPanel({ item, onClose }) {
     Promise.all([
       sb.from('platform_settings').select('value').eq('key', 'fee').maybeSingle(),
       sb.from('platform_settings').select('value').eq('key', 'payments').maybeSingle(),
-    ]).then(([feeResult, methodsResult]) => {
+      sb.from('payments').select('id', { count: 'exact', head: true }).eq('payee_id', item.payee_id).eq('status', 'success'),
+    ]).then(([feeResult, methodsResult, salesResult]) => {
       if (!active) return;
       if (feeResult.error || !feeResult.data || methodsResult.error || !methodsResult.data) {
         setErr(`Could not load payment settings${feeResult.error ? `: ${feeResult.error.message}` : methodsResult.error ? `: ${methodsResult.error.message}` : '.'}`);
@@ -39,6 +41,7 @@ export default function PayPanel({ item, onClose }) {
       }
       setErr('');
       setFee(feeResult.data.value);
+      setSuccessfulSales(salesResult.error ? 0 : Number(salesResult.count || 0));
       setPaymentMethods(methodsResult.data.value);
       const available = item.providers.filter((method) => method === 'paystack' || methodsResult.data.value.opay_enabled === true);
       setProvider((current) => available.includes(current) ? current : available[0] || '');
@@ -46,9 +49,13 @@ export default function PayPanel({ item, onClose }) {
       if (active) setErr(`Could not load payment settings: ${loadError.message}`);
     });
     return () => { active = false; };
-  }, [item.providers, online]);
+  }, [item.payee_id, item.providers, online]);
   // Display only. The server works out the real amount again before charging.
-  const feeKobo = fee?.enabled ? Math.round((item.amount_kobo * fee.percent_bps) / 10000) : 0;
+  const feeKobo = !fee?.enabled
+    ? 0
+    : fee.mode === 'flat'
+      ? (successfulSales >= (fee.free_successful_sales || 100) ? Math.max(0, Number(fee.flat_fee_kobo || 5000)) : 0)
+      : Math.round((item.amount_kobo * (fee.percent_bps || 10)) / 10000);
   const total = item.amount_kobo + (fee?.bearer === 'payee' ? 0 : feeKobo);
   const availableProviders = item.providers.filter((method) => method === 'paystack' || paymentMethods?.opay_enabled === true);
   const audience = [

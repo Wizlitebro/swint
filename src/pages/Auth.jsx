@@ -4,39 +4,177 @@ import {
   createUserWithEmailAndPassword, signInWithEmailAndPassword, signInWithPopup,
   sendEmailVerification, sendPasswordResetEmail, updateProfile, signOut,
 } from 'firebase/auth';
+import { Eye, EyeOff, X } from 'lucide-react';
 import { auth, googleProvider } from '../firebase';
 import { friendly, useAuth } from '../auth.jsx';
 import Logo from '../components/Logo.jsx';
-import Illustration from '../components/Illustration.jsx';
+import { useSiteSettings } from '../siteSettings.jsx';
 
-export function Shell({ title, sub, caption, scene, flip, children }) {
-  return (
-    <main className={'auth' + (flip ? ' auth-flip' : '')}>
-      <section className="auth-form">
-        <header className="auth-top">
-          <Logo />
-          <Link to="/" className="btn btn-ghost btn-sm">Back to home</Link>
-        </header>
-        <div className="auth-card">
-          <h1>{title}</h1>
-          <p className="sub">{sub}</p>
+const AUTH_AVATAR_INITIALS = ['AY', 'MO', 'JS', 'EN', 'TA', 'KI', 'DE', 'MI', 'JO'];
+
+function randomAvatarInitials() {
+  const initials = [...AUTH_AVATAR_INITIALS];
+  for (let index = initials.length - 1; index > 0; index -= 1) {
+    const randomIndex = Math.floor(Math.random() * (index + 1));
+    [initials[index], initials[randomIndex]] = [initials[randomIndex], initials[index]];
+  }
+  return initials.slice(0, 3);
+}
+
+function getCurrentWeekDays(currentDate) {
+  const weekStart = new Date(
+    currentDate.getFullYear(),
+    currentDate.getMonth(),
+    currentDate.getDate() - currentDate.getDay(),
+  );
+  return Array.from({ length: 7 }, (_, index) => {
+    const date = new Date(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate() + index);
+    const dateKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    return {
+      date,
+      dateKey,
+      weekday: new Intl.DateTimeFormat('en', { weekday: 'short' }).format(date),
+      isToday: date.toDateString() === currentDate.toDateString(),
+    };
+  });
+}
+
+export function Shell({ title, sub, caption, scene, footer, flip = false, children }) {
+  const { settings } = useSiteSettings();
+  const [avatarInitials] = useState(randomAvatarInitials);
+  const [calendarDate, setCalendarDate] = useState(() => new Date());
+  const showcaseImage = scene === 'pair' ? settings.illustrations.registration : settings.illustrations.auth;
+  const calendarDays = getCurrentWeekDays(calendarDate);
+
+  useEffect(() => {
+    const now = new Date();
+    const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    const timer = window.setTimeout(() => setCalendarDate(new Date()), nextMidnight.getTime() - now.getTime() + 50);
+    return () => window.clearTimeout(timer);
+  }, [calendarDate]);
+
+  const showcasePanel = (
+    <aside className="auth-showcase-panel" aria-label="Swint campus preview">
+      <div className="auth-showcase">
+        <img className="auth-showcase-image" src={showcaseImage} alt="Swint campus illustration." />
+        <div className="auth-avatar-cluster" aria-label="Campus team members">
+          {avatarInitials.map((initials, index) => (
+            <span className={`auth-avatar auth-avatar-${index + 1}`} key={initials}>{initials}</span>
+          ))}
+        </div>
+        <div className="auth-weekly-calendar" aria-label="Current week">
+          {calendarDays.map(({ date, dateKey, weekday, isToday }) => (
+            <time
+              key={dateKey}
+              dateTime={dateKey}
+              className={isToday ? 'is-today' : undefined}
+              aria-current={isToday ? 'date' : undefined}
+              aria-label={`${date.toLocaleDateString('en', { weekday: 'long', month: 'long', day: 'numeric' })}${isToday ? ', today' : ''}`}
+            >
+              <small>{weekday}</small><b>{date.getDate()}</b>
+            </time>
+          ))}
+        </div>
+        {caption && <p className="auth-showcase-caption">{caption}</p>}
+      </div>
+      {!flip && (
+        <Link to="/" className="auth-close-button" aria-label="Close and return home" title="Back to home">
+          <X size={18} strokeWidth={1.8} aria-hidden="true" />
+        </Link>
+      )}
+    </aside>
+  );
+  const formPanel = (
+    <section className="auth-form-panel">
+      <header className="auth-header">
+        <Link to="/" className="auth-home-link">Home</Link>
+      </header>
+      <div className="auth-content">
+        <div className="auth-card-content">
+          <h1 className="auth-title">{title}</h1>
+          {sub && <p className="auth-sub">{sub}</p>}
           {children}
         </div>
-      </section>
-      <aside className="auth-art"><Illustration scene={scene} caption={caption} /></aside>
+      </div>
+      <footer className="auth-footer">
+        <div>{footer}</div>
+        <Link to="/terms">Terms &amp; Conditions</Link>
+      </footer>
+    </section>
+  );
+  return (
+    <main className="auth-page">
+      <div className={`auth-shell-card${flip ? ' auth-shell-flipped' : ''}`}>
+        <div className="auth-brand-logo"><Logo /></div>
+        {flip ? <>{showcasePanel}{formPanel}</> : <>{formPanel}{showcasePanel}</>}
+      </div>
     </main>
   );
 }
 
-export const Field = ({ label, ...p }) => (
-  <label className="field"><span>{label}</span><input className="input" {...p} /></label>
+export const Field = ({ label, placeholder = label, ...p }) => (
+  <label className="field auth-field"><span>{label}</span><input className="input auth-input" placeholder={placeholder} {...p} /></label>
 );
 const GoogleBtn = ({ onClick, busy }) => (
-  <button type="button" className="btn btn-ghost btn-block" onClick={onClick} disabled={busy}>
+  <button type="button" className="auth-social-button" onClick={onClick} disabled={busy}>
     <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M22.5 12.2c0-.8-.1-1.5-.2-2.2H12v4.3h5.9a5 5 0 0 1-2.2 3.3v2.7h3.5c2.1-1.9 3.3-4.7 3.3-8.1z" /><path fill="#34A853" d="M12 23c3 0 5.4-1 7.2-2.7l-3.5-2.7c-1 .7-2.2 1-3.7 1-2.8 0-5.2-1.9-6-4.5H2.4v2.8A11 11 0 0 0 12 23z" /><path fill="#FBBC05" d="M6 14.1a6.6 6.6 0 0 1 0-4.2V7.1H2.4a11 11 0 0 0 0 9.8z" /><path fill="#EA4335" d="M12 5.4c1.6 0 3 .6 4.2 1.6l3.1-3.1A11 11 0 0 0 2.4 7.1L6 9.9c.8-2.6 3.2-4.5 6-4.5z" /></svg>
-    Continue with Google
+    <span>Google</span>
   </button>
 );
+function PasswordField({ label, placeholder = label, visible, onToggle, showStrength = false, ...inputProps }) {
+  const password = inputProps.value || '';
+  const checks = [
+    password.length >= 8,
+    /[a-z]/.test(password) && /[A-Z]/.test(password),
+    /\d/.test(password),
+    /[^A-Za-z0-9]/.test(password),
+  ];
+  const score = checks.filter(Boolean).length;
+  const level = password.length === 0 ? 0 : password.length < 8 || score <= 1 ? 1 : score;
+  const strength = level === 0 ? 'Not entered'
+    : level === 1 ? 'Weak'
+      : level === 2 ? 'Fair'
+        : level === 3 ? 'Good'
+          : 'Strong';
+  const guidance = password.length === 0 ? 'Use 8+ characters with mixed case, a number, and a symbol.'
+    : password.length < 8 ? 'Use at least 8 characters.'
+      : !checks[1] ? 'Add both uppercase and lowercase letters.'
+        : !checks[2] ? 'Add a number.'
+          : !checks[3] ? 'Add a symbol.'
+            : 'Strong password.';
+  return (
+    <div className="auth-password-field">
+      <label className="field auth-field">
+        <span>{label}</span>
+        <span className="auth-password-wrap">
+          <input className="input auth-input" type={visible ? 'text' : 'password'} placeholder={placeholder} {...inputProps} />
+          <button
+            type="button"
+            className="auth-password-toggle"
+            onClick={onToggle}
+            aria-label={visible ? 'Hide password' : 'Show password'}
+            aria-pressed={visible}
+          >
+            {visible ? <EyeOff size={17} aria-hidden="true" /> : <Eye size={17} aria-hidden="true" />}
+          </button>
+        </span>
+      </label>
+      {showStrength && (
+        <div className={`auth-password-strength strength-${strength.toLowerCase().replace(' ', '-')}`} role="status" aria-live="polite">
+          <div className="auth-password-strength-heading"><span>Password strength</span><b>{strength}</b></div>
+          <div className="auth-password-strength-meter" role="meter" aria-label="Password strength" aria-valuemin={0} aria-valuemax={4} aria-valuenow={level} aria-valuetext={password ? `${strength} password` : 'No password entered'}>
+            {checks.map((_, index) => <span className={index < level ? 'is-met' : ''} key={index} />)}
+          </div>
+          <p>{guidance}</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AuthDivider() {
+  return <div className="auth-divider"><span>or continue with</span></div>;
+}
 
 function useSubmit() {
   const [err, setErr] = useState('');
@@ -53,6 +191,7 @@ export function Signup() {
   const location = useLocation();
   const { err, busy, run } = useSubmit();
   const [f, setF] = useState({ name: '', email: '', password: '' });
+  const [showPassword, setShowPassword] = useState(false);
   const from = location.state?.from;
   const returnTo = from?.pathname && from.pathname.startsWith('/') && !from.pathname.startsWith('//')
     ? `${from.pathname}${from.search || ''}${from.hash || ''}`
@@ -74,17 +213,22 @@ export function Signup() {
     nav(user.emailVerified ? returnTo || '/dashboard' : '/verify-email', { replace: true, state: location.state });
   });
   return (
-    <Shell title="Create your account" sub="Pay what you owe and keep a receipt that proves it." caption="A few taps to pay. One clear receipt to keep." scene="pair" flip>
-      <form onSubmit={submit} className="stack">
-        <Field label="Full name" value={f.name} onChange={set('name')} autoComplete="name" required />
-        <Field label="Email" type="email" value={f.email} onChange={set('email')} autoComplete="email" required />
-        <Field label="Password" type="password" value={f.password} onChange={set('password')} autoComplete="new-password" minLength={8} required />
+    <Shell
+      title="Create an account"
+      sub="Sign up to get started with Swint'."
+      caption="Your campus payments and receipts, ready when you are."
+      scene="pair"
+      footer={<>Have an account? <Link to="/login">Sign in</Link></>}
+    >
+      <form onSubmit={submit} className="stack auth-stack">
+        <Field label="Full name" placeholder="Enter your full name" value={f.name} onChange={set('name')} autoComplete="name" required />
+        <Field label="Email" type="email" placeholder="name@example.com" value={f.email} onChange={set('email')} autoComplete="email" required />
+        <PasswordField label="Password" placeholder="At least 8 characters" value={f.password} onChange={set('password')} autoComplete="new-password" minLength={8} required visible={showPassword} showStrength onToggle={() => setShowPassword((value) => !value)} />
         {err && <p className="error" role="alert">{err}</p>}
-        <button className="btn btn-primary btn-block" disabled={busy}>{busy ? 'Creating account...' : 'Create account'}</button>
-        <div className="or"><span>or</span></div>
-        <GoogleBtn onClick={google} busy={busy} />
+        <button className="btn btn-primary btn-block auth-primary-button" disabled={busy}>{busy ? 'Creating account...' : 'Submit'}</button>
+        <AuthDivider />
+        <div className="auth-social-grid"><GoogleBtn onClick={google} busy={busy} /></div>
       </form>
-      <p className="switch">Already have an account? <Link to="/login">Log in</Link></p>
     </Shell>
   );
 }
@@ -94,6 +238,7 @@ export function Login() {
   const location = useLocation();
   const { err, busy, run } = useSubmit();
   const [f, setF] = useState({ email: '', password: '' });
+  const [showPassword, setShowPassword] = useState(false);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const from = location.state?.from;
   const returnTo = from?.pathname && from.pathname.startsWith('/') && !from.pathname.startsWith('//')
@@ -103,17 +248,23 @@ export function Login() {
   const submit = (e) => { e.preventDefault(); run(async () => go((await signInWithEmailAndPassword(auth, f.email, f.password)).user)); };
   const google = () => run(async () => go((await signInWithPopup(auth, googleProvider)).user));
   return (
-    <Shell title="Welcome back" sub="Students, lecturers and administrators all log in here." caption="Your campus payments and receipts, ready when you are." scene="wave">
-      <form onSubmit={submit} className="stack">
-        <Field label="Email" type="email" value={f.email} onChange={set('email')} autoComplete="email" required />
-        <Field label="Password" type="password" value={f.password} onChange={set('password')} autoComplete="current-password" required />
-        <Link className="forgot" to="/forgot-password">Forgot password?</Link>
+    <Shell
+      title="Welcome back"
+      sub="Enter your details to access your account."
+      caption="Your campus payments and receipts, ready when you are."
+      scene="wave"
+      flip
+      footer={<>Don't have an account? <Link to="/signup">Sign up</Link></>}
+    >
+      <form onSubmit={submit} className="stack auth-stack">
+        <Field label="Email" type="email" placeholder="name@example.com" value={f.email} onChange={set('email')} autoComplete="email" required />
+        <PasswordField label="Password" placeholder="Enter your password" value={f.password} onChange={set('password')} autoComplete="current-password" required visible={showPassword} onToggle={() => setShowPassword((value) => !value)} />
+        <Link className="forgot auth-forgot" to="/forgot-password">Forgot password?</Link>
         {err && <p className="error" role="alert">{err}</p>}
-        <button className="btn btn-primary btn-block" disabled={busy}>{busy ? 'Logging in...' : 'Log in'}</button>
-        <div className="or"><span>or</span></div>
-        <GoogleBtn onClick={google} busy={busy} />
+        <button className="btn btn-primary btn-block auth-primary-button" disabled={busy}>{busy ? 'Signing in...' : 'Sign In'}</button>
+        <AuthDivider />
+        <div className="auth-social-grid"><GoogleBtn onClick={google} busy={busy} /></div>
       </form>
-      <p className="switch">New to Swint'? <Link to="/signup">Create an account</Link></p>
     </Shell>
   );
 }
@@ -185,15 +336,17 @@ export function ForgotPassword() {
   const [sent, setSent] = useState(false);
   const submit = (e) => { e.preventDefault(); run(async () => { await sendPasswordResetEmail(auth, email); setSent(true); }); };
   return (
-    <Shell title="Reset your password" sub="Enter your email and we will send you a reset link." caption="A reset link is a small detour, not a dead end." scene="key" flip>
-      {sent ? <p className="ok" role="status">If an account uses {email}, a reset link is on its way.</p> : (
-        <form onSubmit={submit} className="stack">
-          <Field label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required />
-          {err && <p className="error" role="alert">{err}</p>}
-          <button className="btn btn-primary btn-block" disabled={busy}>{busy ? 'Sending...' : 'Send reset link'}</button>
-        </form>
-      )}
-      <p className="switch"><Link to="/login">Back to log in</Link></p>
+    <Shell title="Reset your password" sub="Enter your email and we will send you a reset link." caption="A reset link is a small detour, not a dead end." scene="key">
+      <form onSubmit={submit} className="stack">
+        {sent ? <p className="ok" role="status">If an account uses {email}, a reset link is on its way.</p> : (
+          <>
+            <Field label="Email" type="email" placeholder="name@example.com" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required />
+            {err && <p className="error" role="alert">{err}</p>}
+            <button className="btn btn-primary btn-block" disabled={busy}>{busy ? 'Sending...' : 'Send reset link'}</button>
+          </>
+        )}
+        <p className="forgot-password-back"><Link to="/login">Back to log in</Link></p>
+      </form>
     </Shell>
   );
 }

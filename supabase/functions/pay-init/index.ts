@@ -85,7 +85,21 @@ Deno.serve(handler(async (req) => {
 
   const { data: setting } = await db.from('platform_settings').select('value').eq('key', 'fee').single();
   const fee = setting!.value;
-  const feeKobo = fee.enabled ? Math.round((item.amount_kobo * fee.percent_bps) / 10000) : 0;
+  let feeKobo = 0;
+  if (fee.enabled) {
+    if (fee.mode === 'flat') {
+      const { count: successfulSales } = await db
+        .from('payments')
+        .select('id', { count: 'exact', head: true })
+        .eq('payee_id', item.payee_id)
+        .eq('status', 'success');
+      if ((successfulSales || 0) >= (fee.free_successful_sales || 100)) {
+        feeKobo = Math.max(0, Number(fee.flat_fee_kobo || 5000));
+      }
+    } else {
+      feeKobo = Math.round((item.amount_kobo * (fee.percent_bps || 10)) / 10000);
+    }
+  }
   const total = item.amount_kobo + (fee.bearer === 'payee' ? 0 : feeKobo);
 
   let subaccount = '';
@@ -116,6 +130,7 @@ Deno.serve(handler(async (req) => {
     provider_ref: ref,
     status: 'initiated',
     payer_name: me.full_name,
+    payer_identifier: String(me.matric_number ?? '').trim() || null,
     settlement: provider === 'paystack' ? 'split' : 'held',
   });
   if (error) {

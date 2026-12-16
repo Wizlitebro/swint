@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import PillSelect from './PillSelect.jsx';
 import { BookOpen, CheckCircle2, Clock3, ShieldCheck, XCircle } from 'lucide-react';
 import { useAuth } from '../auth.jsx';
 import { sb } from '../supabase';
@@ -136,9 +137,9 @@ export default function CourseRepDashboard({ courses = [] }) {
             <form className="student-rep-form" onSubmit={submit}>
               <label className="field">
                 <span>Appointed course</span>
-                <select className="input" value={courseId} onChange={(event) => setCourseId(event.target.value)} required>
+                <PillSelect className="input" value={courseId} onChange={(event) => setCourseId(event.target.value)} required>
                   {courses.map((course) => <option key={course.id} value={course.id}>{course.code} · {course.title}</option>)}
-                </select>
+                </PillSelect>
               </label>
               {selectedCourse && <p className="student-rep-cohort">{selectedCourse.programme?.name || 'Programme'} · {selectedCourse.cohort?.name || 'Cohort'}</p>}
               <label className="field">

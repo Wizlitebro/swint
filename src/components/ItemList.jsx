@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { BookOpen, CalendarDays, CircleCheck } from 'lucide-react';
 import { naira } from './DashShell.jsx';
 
-export default function ItemList({ items, onClose, onPay, paidIds, empty, onViewPaid, paymentStats = {}, paymentStatsLoading = false, paymentStatsError = false }) {
+export default function ItemList({ items, onClose, onReopen, onPay, paidIds, empty, onViewPaid, paymentStats = {}, paymentStatsLoading = false, paymentStatsError = false }) {
   const [activeId, setActiveId] = useState(null);
 
   if (!items.length) return <p className="empty">{empty}</p>;
@@ -86,6 +86,9 @@ export default function ItemList({ items, onClose, onPay, paidIds, empty, onView
                   : !late && <button type="button" className="btn btn-primary btn-sm" onClick={() => onPay(i)}>Pay</button>)}
                 {onClose && i.status === 'open' && (
                   <button type="button" className="btn btn-ghost btn-sm" onClick={() => onClose(i.id)}>Close</button>
+                )}
+                {onReopen && i.status === 'closed' && !i.archived_at && (
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => onReopen(i.id)}>Reopen</button>
                 )}
                 {isOpen && (
                   <button type="button" className="btn btn-ghost btn-sm" onClick={() => setActiveId(null)}>

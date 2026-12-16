@@ -37,6 +37,12 @@ WHERE name = 'Federal Polytechnic, Nekede'
 ON CONFLICT (school_id, unit_type, name) DO NOTHING;
 
 INSERT INTO academic_units (school_id, unit_type, name)
+SELECT id, 'school', 'Information and Communication Technology'
+FROM schools
+WHERE name = 'Federal Polytechnic, Nekede'
+ON CONFLICT (school_id, unit_type, name) DO NOTHING;
+
+INSERT INTO academic_units (school_id, unit_type, name)
 SELECT id, 'school', 'School of Business and Management Studies'
 FROM schools
 WHERE name = 'Federal Polytechnic, Nekede'
@@ -57,6 +63,21 @@ ON CONFLICT (school_id, unit_type, name) DO NOTHING;
 -- ============================================================================
 -- Departments
 -- ============================================================================
+
+UPDATE departments d
+SET name = 'Computer Science'
+FROM academic_units u
+JOIN schools s ON s.id = u.school_id
+WHERE d.academic_unit_id = u.id
+  AND s.name = 'Federal Polytechnic, Nekede'
+  AND u.name = 'Information and Communication Technology'
+  AND lower(btrim(d.name)) = 'computer science'
+  AND NOT EXISTS (
+    SELECT 1
+    FROM departments canonical
+    WHERE canonical.academic_unit_id = u.id
+      AND canonical.name = 'Computer Science'
+  );
 
 -- School of Engineering Technology departments
 INSERT INTO departments (school_id, academic_unit_id, name)
@@ -89,13 +110,6 @@ ON CONFLICT (academic_unit_id, name) DO NOTHING;
 
 -- School of Applied Sciences departments
 INSERT INTO departments (school_id, academic_unit_id, name)
-SELECT s.id, u.id, 'Computer Science'
-FROM schools s
-JOIN academic_units u ON u.school_id = s.id AND u.unit_type = 'school'
-WHERE s.name = 'Federal Polytechnic, Nekede' AND u.name = 'School of Applied Sciences'
-ON CONFLICT (academic_unit_id, name) DO NOTHING;
-
-INSERT INTO departments (school_id, academic_unit_id, name)
 SELECT s.id, u.id, 'Statistics'
 FROM schools s
 JOIN academic_units u ON u.school_id = s.id AND u.unit_type = 'school'
@@ -107,6 +121,14 @@ SELECT s.id, u.id, 'Science Laboratory Technology'
 FROM schools s
 JOIN academic_units u ON u.school_id = s.id AND u.unit_type = 'school'
 WHERE s.name = 'Federal Polytechnic, Nekede' AND u.name = 'School of Applied Sciences'
+ON CONFLICT (academic_unit_id, name) DO NOTHING;
+
+-- Information and Communication Technology departments
+INSERT INTO departments (school_id, academic_unit_id, name)
+SELECT s.id, u.id, 'Computer Science'
+FROM schools s
+JOIN academic_units u ON u.school_id = s.id AND u.unit_type = 'school'
+WHERE s.name = 'Federal Polytechnic, Nekede' AND u.name = 'Information and Communication Technology'
 ON CONFLICT (academic_unit_id, name) DO NOTHING;
 
 -- School of Business and Management Studies departments
@@ -181,7 +203,7 @@ BEGIN
       ('School of Engineering Technology', 'Electrical/Electronic Engineering'),
       ('School of Engineering Technology', 'Mechanical Engineering'),
       ('School of Engineering Technology', 'Civil Engineering'),
-      ('School of Applied Sciences', 'Computer Science'),
+      ('Information and Communication Technology', 'Computer Science'),
       ('School of Applied Sciences', 'Statistics'),
       ('School of Applied Sciences', 'Science Laboratory Technology'),
       ('School of Business and Management Studies', 'Accountancy'),
@@ -234,6 +256,7 @@ BEGIN
       AND u.name IN (
         'School of Engineering Technology',
         'School of Applied Sciences',
+        'Information and Communication Technology',
         'School of Business and Management Studies',
         'School of Environmental Studies',
         'School of Humanities and Social Sciences'
@@ -255,6 +278,36 @@ BEGIN
     END IF;
   END LOOP;
 END $$;
+
+UPDATE academic_cohorts c
+SET active = false
+FROM academic_programmes p
+JOIN departments d ON d.id = p.department_id
+JOIN academic_units u ON u.id = d.academic_unit_id
+JOIN schools s ON s.id = d.school_id
+WHERE c.programme_id = p.id
+  AND s.name = 'Federal Polytechnic, Nekede'
+  AND u.name = 'School of Applied Sciences'
+  AND lower(btrim(d.name)) = 'computer science';
+
+UPDATE academic_programmes p
+SET active = false
+FROM departments d
+JOIN academic_units u ON u.id = d.academic_unit_id
+JOIN schools s ON s.id = d.school_id
+WHERE p.department_id = d.id
+  AND s.name = 'Federal Polytechnic, Nekede'
+  AND u.name = 'School of Applied Sciences'
+  AND lower(btrim(d.name)) = 'computer science';
+
+UPDATE departments d
+SET active = false
+FROM academic_units u
+JOIN schools s ON s.id = u.school_id
+WHERE d.academic_unit_id = u.id
+  AND s.name = 'Federal Polytechnic, Nekede'
+  AND u.name = 'School of Applied Sciences'
+  AND lower(btrim(d.name)) = 'computer science';
 
 -- ============================================================================
 -- Verification query

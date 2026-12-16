@@ -1,65 +1,23 @@
-import { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
+import { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { Navigate, useLocation } from 'react-router-dom';
 import { auth } from './firebase';
 import { loadSession, clearSession } from './session';
 import { sb } from './supabase';
-import { applyInstitutionTheme, DEFAULT_THEME_ID } from './lib/themes.ts';
-import { useSiteSettings } from './siteSettings.jsx';
 
 const Ctx = createContext({ user: null, profile: null, ready: false });
 export const useAuth = () => useContext(Ctx);
 
 export function AuthProvider({ children }) {
   const [s, setS] = useState({ user: null, profile: null, ready: false, needsOnboarding: false, error: '' });
-  const [themeError, setThemeError] = useState('');
-  const { settings } = useSiteSettings();
-  const siteTheme = useRef(settings.theme);
-  useEffect(() => { siteTheme.current = settings.theme; }, [settings.theme]);
   const sync = useCallback(async (user, onboard) => {
-    if (!user || !user.emailVerified) { clearSession(); setS({ user, profile: null, ready: true, needsOnboarding: false, error: '' }); return null; }
-    const cacheKey = `swint-institution-theme:${user.uid}`;
-    let cachedTheme = false;
-    try {
-      const savedTheme = localStorage.getItem(cacheKey);
-      if (savedTheme) {
-        applyInstitutionTheme(JSON.parse(savedTheme));
-        cachedTheme = true;
-      }
-    } catch (error) {
-      console.error('Could not read the cached institution theme:', error);
-      setThemeError('Your saved institution theme could not be read. Loading the current theme now.');
+    if (!user || !user.emailVerified) {
+      clearSession();
+      setS({ user, profile: null, ready: true, needsOnboarding: false, error: '' });
+      return null;
     }
     try {
       const d = await loadSession(user, onboard);
-      if (d.profile?.school_id) {
-        let institutionTheme = d.institutionTheme;
-        let institutionThemeError = d.institutionThemeError || '';
-        if (institutionTheme === undefined) {
-          const { data, error } = await sb.from('schools').select('theme_id,primary_hex,accent_hex')
-            .eq('id', d.profile.school_id).maybeSingle();
-          institutionTheme = data;
-          if (error || !data) institutionThemeError = error?.message || 'The profile institution could not be found.';
-        }
-        if (institutionTheme) {
-          applyInstitutionTheme(institutionTheme);
-          try {
-            localStorage.setItem(cacheKey, JSON.stringify(institutionTheme));
-          } catch (error) {
-            console.error('Could not cache the institution theme:', error);
-          }
-          setThemeError('');
-        } else {
-          if (!cachedTheme) applyInstitutionTheme(siteTheme.current || DEFAULT_THEME_ID);
-          if (institutionThemeError) {
-            console.error('Could not load the institution theme:', institutionThemeError);
-            setThemeError(`Could not load your institution's theme. The last saved theme was kept when available. ${institutionThemeError}`);
-          }
-        }
-      } else {
-        applyInstitutionTheme(siteTheme.current || DEFAULT_THEME_ID);
-        setThemeError('');
-      }
       setS({ user, profile: d.profile, ready: true, needsOnboarding: !d.profile, error: '' });
       return d;
     } catch (e) {
@@ -81,15 +39,7 @@ export function AuthProvider({ children }) {
     }, 60000);
     return () => window.clearInterval(timer);
   }, [s.profile?.id, s.ready]);
-  useEffect(() => {
-    if (!s.ready) return undefined;
-    if (!s.profile?.school_id) {
-      applyInstitutionTheme(settings.theme || DEFAULT_THEME_ID);
-      setThemeError('');
-    }
-    return undefined;
-  }, [s.profile?.school_id, s.ready, settings.theme]);
-  const value = { ...s, themeError, refresh: () => sync(auth.currentUser), onboard: (b) => sync(auth.currentUser, b) };
+  const value = { ...s, refresh: () => sync(auth.currentUser), onboard: (b) => sync(auth.currentUser, b) };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
@@ -131,7 +81,7 @@ const MESSAGES = {
   'auth/invalid-credential': 'Email or password is wrong. Check both and try again.',
   'auth/wrong-password': 'Email or password is wrong. Check both and try again.',
   'auth/user-not-found': 'No account uses this email. Sign up first.',
-  'auth/user-disabled': 'This account has been disabled. Contact Swint support for help.',
+  'auth/user-disabled': "This account has been disabled. Contact Swint' support for help.",
   'auth/weak-password': 'Use a password of at least 8 characters.',
   'auth/invalid-email': 'Enter a valid email address.',
   'auth/too-many-requests': 'Too many attempts. Wait a few minutes and try again.',

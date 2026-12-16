@@ -5,7 +5,6 @@ import App from './App.jsx';
 import { AuthProvider } from './auth.jsx';
 import { SiteSettingsProvider } from './siteSettings.jsx';
 import { initializeDeviceEnvironment } from './deviceEnvironment.js';
-import './styles/themes.css';
 import './styles.css';
 
 initializeDeviceEnvironment();

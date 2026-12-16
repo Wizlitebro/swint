@@ -1,9 +1,11 @@
 import { useEffect, useState, useCallback } from 'react';
+import PillSelect from '../components/PillSelect.jsx';
 import { useAuth } from '../auth.jsx';
 import { invokeFunction, sb } from '../supabase';
 import { auth } from '../firebase';
 import { signOut } from 'firebase/auth';
 import Logo from '../components/Logo.jsx';
+import AcademicDoodleBackground from '../components/AcademicDoodleBackground.jsx';
 import { Link } from 'react-router-dom';
 import {
   ArrowRight, BookOpen, Building2, CheckCircle2, CircleDollarSign,
@@ -20,6 +22,7 @@ import StudentAccount from '../components/StudentAccount.jsx';
 import LecturerAcademicDirectory from '../components/LecturerAcademicDirectory.jsx';
 import LecturerVerify from '../components/LecturerVerify.jsx';
 import SupportInbox from '../components/SupportInbox.jsx';
+import LocationSharingMenuItem from '../components/LocationSharingMenuItem.jsx';
 import AlertsBell from '../components/AlertsBell.jsx';
 import SupportAgentButton from '../components/SupportAgentButton.jsx';
 import PortalAccountFooter from '../components/PortalAccountFooter.jsx';
@@ -339,6 +342,7 @@ export function Student() {
 
   return (
     <div className="dashboard-page dashboard-page--white student-portal">
+      <AcademicDoodleBackground />
       <aside className={`student-sidebar${sidebarOpen ? ' is-open' : ''}`} aria-label="Student navigation">
         <div className="student-brand"><Logo /><span>Student portal</span></div>
         <nav className="student-nav" aria-label="Dashboard sections">
@@ -348,6 +352,7 @@ export function Student() {
               {label === 'Items' && unpaidItems.length > 0 && <b>{unpaidItems.length}</b>}
             </button>
           ))}
+          <LocationSharingMenuItem className="student-nav-link location-sharing-nav-link" />
         </nav>
         <div className="student-sidebar-promo">
           <Building2 size={26} aria-hidden="true" />
@@ -355,10 +360,7 @@ export function Student() {
           <span>Join your courses and stay up to date with class items.</span>
         </div>
         <Link to="/" className="student-logout"><ExternalLink size={17} aria-hidden="true" />Public site</Link>
-        <PortalAccountFooter
-          onMyAccount={() => { navigation.navigate('Account'); setSidebarOpen(false); }}
-          onLogout={() => signOut(auth)}
-        />
+        <PortalAccountFooter showMyAccount={false} onLogout={() => signOut(auth)} />
       </aside>
       {sidebarOpen && <button type="button" className="student-sidebar-backdrop" aria-label="Close navigation" onClick={() => setSidebarOpen(false)} />}
       <div className="student-workspace">
@@ -444,7 +446,7 @@ export function Student() {
                   <b>{institution.school?.name || 'Institution details'}</b>
                   <p>{institution.department?.name || 'Add your academic details to complete your profile.'}</p>
                   <div className="student-identifiers">
-                    <span>Matric number<b>{profile.matric_number || 'Not added'}</b></span>
+                    <span>Matric / application number<b>{profile.matric_number || 'Not added'}</b></span>
                     <span>Level<b>{profile.level || 'Not set'}</b></span>
                   </div>
                   <button type="button" className="student-text-action" onClick={() => navigation.navigate('Account')}>Manage account <ArrowRight size={15} aria-hidden="true" /></button>
@@ -478,7 +480,7 @@ export function Student() {
             </section>
           )}
         </main>
-        <footer className="student-footer"><span>© {new Date().getFullYear()} Swint. All rights reserved.</span><span><CheckCircle2 size={14} aria-hidden="true" />Secure student payments</span></footer>
+        <footer className="student-footer"><span>© {new Date().getFullYear()} Swint'. All rights reserved.</span><span><CheckCircle2 size={14} aria-hidden="true" />Secure student payments</span></footer>
       </div>
       <SupportAgentButton onClick={() => { navigation.navigate('Support'); setSidebarOpen(false); }} />
     </div>
@@ -487,41 +489,43 @@ export function Student() {
 
 function LecturerAccount() {
   const { profile, refresh } = useAuth();
-  const [schools, setSchools] = useState([]);
-  const [schoolId, setSchoolId] = useState(profile.school_id || '');
+  const [institution, setInstitution] = useState(null);
   const [units, setUnits] = useState(null);
   const [academicUnitId, setAcademicUnitId] = useState(profile.academic_unit_id || '');
   const [departments, setDepartments] = useState(null);
   const [departmentId, setDepartmentId] = useState(profile.department_id || '');
-  const [archiveItems, setArchiveItems] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
 
   useEffect(() => {
     let active = true;
-    sb.from('schools').select('id,name,short_name').eq('active', true).order('short_name')
+    if (!profile.school_id) {
+      setInstitution(null);
+      return () => { active = false; };
+    }
+    sb.from('schools').select('id,name,short_name').eq('id', profile.school_id).maybeSingle()
       .then(({ data, error: loadError }) => {
         if (!active) return;
-        if (loadError) setError(`Could not load institutions: ${loadError.message}`);
-        else setSchools(data || []);
+        if (loadError) setError(`Could not load your institution: ${loadError.message}`);
+        else setInstitution(data);
       });
     return () => { active = false; };
-  }, []);
+  }, [profile.school_id]);
 
   useEffect(() => {
     let active = true;
-    if (!schoolId) { setUnits([]); return () => { active = false; }; }
+    if (!profile.school_id) { setUnits([]); return () => { active = false; }; }
     setUnits(null);
     setDepartments(null);
-    sb.from('academic_units').select('id,name,unit_type').eq('school_id', schoolId).eq('active', true).order('name')
+    sb.from('academic_units').select('id,name,unit_type').eq('school_id', profile.school_id).eq('active', true).order('name')
       .then(({ data, error: loadError }) => {
         if (!active) return;
         if (loadError) setError(`Could not load faculties and schools: ${loadError.message}`);
         else setUnits(data || []);
       });
     return () => { active = false; };
-  }, [schoolId]);
+  }, [profile.school_id]);
 
   useEffect(() => {
     let active = true;
@@ -537,41 +541,35 @@ function LecturerAccount() {
   }, [academicUnitId]);
 
   useEffect(() => {
-    setSchoolId(profile.school_id || '');
     setAcademicUnitId(profile.academic_unit_id || '');
     setDepartmentId(profile.department_id || '');
-  }, [profile.academic_unit_id, profile.department_id, profile.school_id]);
+  }, [profile.academic_unit_id, profile.department_id]);
 
-  const changed = schoolId !== profile.school_id
-    || (academicUnitId || null) !== (profile.academic_unit_id || null)
+  const changed = (academicUnitId || null) !== (profile.academic_unit_id || null)
     || (departmentId || null) !== (profile.department_id || null);
+  const currentInstitution = institution?.name || 'Loading institution...';
 
-  const changeInstitution = async (event) => {
+  const saveAcademicProfile = async (event) => {
     event.preventDefault();
-    if (!schoolId || !academicUnitId || !departmentId) {
-      setError('Choose your institution, faculty or school, and department.');
+    if (!profile.school_id || !academicUnitId || !departmentId) {
+      setError('Choose your faculty or school and department.');
       return;
     }
-    const changingSchool = schoolId !== profile.school_id;
     setBusy(true);
     setError('');
     setMessage('');
     try {
       const { error: rpcError } = await sb.rpc('update_my_lecturer_academic_profile', {
-        p_school_id: schoolId,
+        p_school_id: profile.school_id,
         p_academic_unit_id: academicUnitId,
         p_department_id: departmentId,
-        p_archive_items: archiveItems,
+        p_archive_items: false,
       });
       if (rpcError) throw rpcError;
       await refresh();
-      setMessage(changingSchool
-        ? archiveItems
-          ? 'Your academic profile changed. Existing items were archived and remain available to Super Admin.'
-          : 'Your academic profile changed. Existing items stay active at their previous institution.'
-        : 'Your faculty or school and department have been updated.');
+      setMessage('Your faculty or school and department have been updated.');
     } catch (changeError) {
-      setError(`Could not change your institution: ${changeError.message}`);
+      setError(`Could not update your academic profile: ${changeError.message}`);
     } finally {
       setBusy(false);
     }
@@ -579,41 +577,49 @@ function LecturerAccount() {
 
   return (
     <CaptureProtection label={profile.full_name} className="lecturer-profile-protected">
-    <section className="panel">
-      <h2>Academic profile</h2>
-      <p>Your current institution is <b>{schools.find((school) => school.id === profile.school_id)?.name || 'loading...'}</b>.</p>
-      <p className="note">Choose the institution, faculty or school, and department from the directory. Existing items stay attached to their original institution so student access and payment history remain consistent.</p>
-      <form className="stack" onSubmit={changeInstitution}>
-        <label className="field"><span>Institution</span>
-          <select className="input" value={schoolId} onChange={(event) => { setSchoolId(event.target.value); setAcademicUnitId(''); setDepartmentId(''); setArchiveItems(false); }} required>
-            <option value="" disabled>Choose an institution</option>
-            {schools.map((school) => <option key={school.id} value={school.id}>{school.short_name} — {school.name}</option>)}
-          </select>
-        </label>
-        <label className="field"><span>Faculty or school</span>
-          <select className="input" value={academicUnitId} onChange={(event) => { setAcademicUnitId(event.target.value); setDepartmentId(''); }} disabled={!schoolId || units === null || units.length === 0} required>
-            <option value="">{!schoolId ? 'Choose an institution first' : units === null ? 'Loading faculties and schools...' : units.length ? 'Select your faculty or school' : 'No faculties or schools listed'}</option>
-            {(units || []).map((unit) => <option key={unit.id} value={unit.id}>{unit.unit_type === 'faculty' ? 'Faculty' : 'School'} · {unit.name}</option>)}
-          </select>
-        </label>
-        <label className="field"><span>Department</span>
-          <select className="input" value={departmentId} onChange={(event) => setDepartmentId(event.target.value)} disabled={!academicUnitId || departments === null || departments.length === 0} required>
-            <option value="">{!academicUnitId ? 'Choose a faculty or school first' : departments === null ? 'Loading departments...' : departments.length ? 'Select your department' : 'No departments listed under this unit'}</option>
-            {(departments || []).map((department) => <option key={department.id} value={department.id}>{department.name}</option>)}
-          </select>
-        </label>
-        {schoolId !== profile.school_id && (
-          <fieldset className="institution-item-choice">
-            <legend>What should happen to your current items at the old institution?</legend>
-            <label><input type="radio" name="lecturer-item-transfer" checked={!archiveItems} onChange={() => setArchiveItems(false)} /> Keep them active at the previous institution</label>
-            <label><input type="radio" name="lecturer-item-transfer" checked={archiveItems} onChange={() => setArchiveItems(true)} /> Archive them (they remain stored for Super Admin)</label>
-          </fieldset>
-        )}
-        {error && <p className="error" role="alert">{error}</p>}
-        {message && <p className="ok" role="status">{message}</p>}
-        <button className="btn btn-primary" disabled={busy || !changed || !academicUnitId || !departmentId}>{busy ? 'Saving...' : 'Save academic profile'}</button>
-      </form>
-    </section>
+    <div className="account-layout lecturer-account-layout">
+      <section className="panel lecturer-academic-card" aria-labelledby="lecturer-academic-profile-title">
+        <header className="lecturer-account-card-heading">
+          <span className="lecturer-account-card-icon"><GraduationCap size={22} aria-hidden="true" /></span>
+          <div>
+            <p className="eyebrow">ACADEMIC AFFILIATION</p>
+            <h2 id="lecturer-academic-profile-title">Academic profile</h2>
+            <p>Your institution is confirmed during onboarding. You can update your faculty and department here.</p>
+          </div>
+        </header>
+        <div className="lecturer-current-institution">
+          <span className="lecturer-current-institution-icon"><Building2 size={18} aria-hidden="true" /></span>
+          <span><small>Current institution</small><b>{currentInstitution}</b></span>
+        </div>
+        <p className="note">Institution changes require a complaint through Support and Super Admin review.</p>
+        <form className="stack lecturer-academic-form" onSubmit={saveAcademicProfile}>
+          <label className="field lecturer-academic-field"><span>Faculty or school</span>
+            <PillSelect className="input" value={academicUnitId} onChange={(event) => { setAcademicUnitId(event.target.value); setDepartmentId(''); }} disabled={!profile.school_id || units === null || units.length === 0} required>
+              <option value="">{!profile.school_id ? 'No institution is assigned' : units === null ? 'Loading faculties and schools...' : units.length ? 'Select your faculty or school' : 'No faculties or schools listed'}</option>
+              {(units || []).map((unit) => <option key={unit.id} value={unit.id}>{unit.unit_type === 'faculty' ? 'Faculty' : 'School'} · {unit.name}</option>)}
+            </PillSelect>
+          </label>
+          <label className="field lecturer-academic-field"><span>Department</span>
+            <PillSelect className="input" value={departmentId} onChange={(event) => setDepartmentId(event.target.value)} disabled={!academicUnitId || departments === null || departments.length === 0} required>
+              <option value="">{!academicUnitId ? 'Choose a faculty or school first' : departments === null ? 'Loading departments...' : departments.length ? 'Select your department' : 'No departments listed under this unit'}</option>
+              {(departments || []).map((department) => <option key={department.id} value={department.id}>{department.name}</option>)}
+            </PillSelect>
+          </label>
+          {error && <p className="error" role="alert">{error}</p>}
+          {message && <p className="ok" role="status">{message}</p>}
+          <div className="lecturer-academic-actions">
+            <button className="btn btn-primary" disabled={busy || !changed || !academicUnitId || !departmentId}>{busy ? 'Saving...' : 'Save academic profile'}</button>
+            {!changed && <span>Your academic profile is up to date.</span>}
+          </div>
+        </form>
+      </section>
+      <aside className="lecturer-account-side" aria-label="Account guidance">
+        <div className="lecturer-account-guidance">
+          <span><ShieldCheck size={18} aria-hidden="true" /></span>
+          <div><b>Institution changes need review</b><p>Submit a complaint through Support if your institution is incorrect. A Super Admin will review the request and make any approved change.</p></div>
+        </div>
+      </aside>
+    </div>
     </CaptureProtection>
   );
 }
@@ -720,14 +726,14 @@ function CourseTargetEditor({ course, programmes, onChanged }) {
 
     return (
       <form className="inline-form" onSubmit={save}>
-        <select className="input" aria-label={`Programme for ${course.code}`} value={programmeId} onChange={(event) => { setProgrammeId(event.target.value); setCohortId(''); }} required>
+        <PillSelect className="input" aria-label={`Programme for ${course.code}`} value={programmeId} onChange={(event) => { setProgrammeId(event.target.value); setCohortId(''); }} required>
           <option value="">Select programme</option>
           {programmes.map((programme) => <option key={programme.id} value={programme.id}>{programme.name}</option>)}
-        </select>
-        <select className="input" aria-label={`Class or cohort for ${course.code}`} value={cohortId} onChange={(event) => setCohortId(event.target.value)} disabled={!programmeId || cohorts === null || !cohorts?.length} required>
+        </PillSelect>
+        <PillSelect className="input" aria-label={`Class or cohort for ${course.code}`} value={cohortId} onChange={(event) => setCohortId(event.target.value)} disabled={!programmeId || cohorts === null || !cohorts?.length} required>
           <option value="">{!programmeId ? 'Choose a programme first' : cohorts === null ? 'Loading cohorts...' : 'Select class / cohort'}</option>
           {(cohorts || []).map((cohort) => <option key={cohort.id} value={cohort.id}>{cohort.name}</option>)}
-        </select>
+        </PillSelect>
         <button className="btn btn-ghost btn-sm" disabled={busy || cohorts === null || !cohortId || (course.programme_id === programmeId && course.cohort_id === cohortId)}>
           {busy ? 'Saving...' : course.cohort_id ? 'Update target' : 'Set target'}
         </button>
@@ -759,25 +765,6 @@ export function Lecturer() {
   const [err, setErr] = useState('');
   const [institution, setInstitution] = useState({ school: null, department: null });
   const [institutionError, setInstitutionError] = useState('');
-  const [avatarUrl, setAvatarUrl] = useState('');
-  useEffect(() => {
-    let active = true;
-    let timer;
-    const loadAvatar = async () => {
-      if (!profile.avatar_path) { setAvatarUrl(''); return; }
-      try {
-        const { data, error } = await sb.storage.from('profile-photos').createSignedUrl(profile.avatar_path, 3600);
-        if (error) throw error;
-        if (active) setAvatarUrl(data.signedUrl);
-      } catch (error) {
-        console.error('Could not load the lecturer profile photo:', error);
-        if (active) setAvatarUrl('');
-      }
-    };
-    loadAvatar();
-    timer = window.setInterval(loadAvatar, 50 * 60 * 1000);
-    return () => { active = false; window.clearInterval(timer); };
-  }, [profile.avatar_path]);
   const load = useCallback(async () => {
     const pendingRequest = invokeFunction('list-course-rep-invitations', {})
       .then((data) => ({ data }))
@@ -931,6 +918,11 @@ export function Lecturer() {
     if (error) setItemsError(`Could not close the item: ${error.message}`);
     else load();
   };
+  const reopen = async (id) => {
+    const { error } = await sb.from('items').update({ status: 'open' }).eq('id', id).is('archived_at', null);
+    if (error) setItemsError(`Could not reopen the item: ${error.message}`);
+    else load();
+  };
   const navItems = [
     { label: 'Dashboard', icon: LayoutDashboard },
     { label: 'Items', icon: CreditCard },
@@ -943,8 +935,11 @@ export function Lecturer() {
     { label: 'Account', icon: UserRound },
   ];
   const initials = (profile.full_name || 'Lecturer').trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase();
+  const openItemCount = items.filter((item) => item.status === 'open' && !item.archived_at).length;
+  const collectedAmountKobo = Object.values(itemStats).reduce((sum, stats) => sum + Number(stats.amount_kobo || 0), 0);
   return (
     <div className={`dashboard-page dashboard-page--white lecturer-portal${sidebarOpen ? ' lecturer-sidebar-open' : ''}`}>
+      <AcademicDoodleBackground />
       {sidebarOpen && <button type="button" className="lecturer-sidebar-backdrop" aria-label="Close navigation" onClick={() => setSidebarOpen(false)} />}
       <aside className={`lecturer-sidebar${sidebarOpen ? ' is-open' : ''}`} aria-label="Lecturer navigation">
         <div className="lecturer-brand"><Logo /><span>LECTURER SPACE</span></div>
@@ -954,11 +949,12 @@ export function Lecturer() {
               <Icon size={18} aria-hidden="true" /><span>{label}</span>
             </button>
           ))}
+          <LocationSharingMenuItem className="lecturer-nav-link location-sharing-nav-link" />
         </nav>
         <div className="lecturer-sidebar-promo"><BookOpen size={25} aria-hidden="true" /><b>Teach. Organise. Collect.</b><span>Manage course items and payments in one place.</span></div>
         <Link to="/" className="lecturer-sidebar-utility"><ExternalLink size={16} aria-hidden="true" />Public site</Link>
         <PortalAccountFooter
-          onMyAccount={() => { navigation.navigate('Account'); setSidebarOpen(false); setSelectedItem(null); }}
+          showMyAccount={false}
           onLogout={() => signOut(auth)}
         />
       </aside>
@@ -973,7 +969,7 @@ export function Lecturer() {
           <div className="lecturer-topbar-right">
             <AlertsBell />
             <div className="lecturer-topbar-profile">
-              {avatarUrl ? <img className="lecturer-avatar" src={avatarUrl} alt="" /> : <span className="lecturer-avatar" aria-hidden="true">{initials}</span>}
+              <span className="lecturer-avatar" aria-hidden="true">{initials}</span>
               <span><b>{profile.full_name}</b></span>
               <span className="student-role-badge"><GraduationCap size={15} aria-hidden="true" />Lecturer</span>
             </div>
@@ -1009,14 +1005,14 @@ export function Lecturer() {
           <form onSubmit={addCourse} className="inline-form lecturer-course-form">
             <input className="input" placeholder="Code, e.g. CSC 301" value={f.code} onChange={(e) => setF({ ...f, code: e.target.value })} required />
             <input className="input" placeholder="Course title" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} required />
-            <select className="input lecturer-course-select" aria-label="Programme" value={f.programme_id} onChange={(e) => setF({ ...f, programme_id: e.target.value, cohort_id: '' })} disabled={programmes === null || !programmes?.length} required>
+            <PillSelect className="input lecturer-course-select" aria-label="Programme" value={f.programme_id} onChange={(e) => setF({ ...f, programme_id: e.target.value, cohort_id: '' })} disabled={programmes === null || !programmes?.length} required>
               <option value="">{programmes === null ? 'Loading programmes...' : programmes.length ? 'Select programme' : 'No programmes listed'}</option>
               {(programmes || []).map((programme) => <option key={programme.id} value={programme.id}>{programme.name}</option>)}
-            </select>
-            <select className="input lecturer-course-select" aria-label="Class or cohort" value={f.cohort_id} onChange={(e) => setF({ ...f, cohort_id: e.target.value })} disabled={!f.programme_id || cohorts === null || !cohorts?.length} required>
+            </PillSelect>
+            <PillSelect className="input lecturer-course-select" aria-label="Class or cohort" value={f.cohort_id} onChange={(e) => setF({ ...f, cohort_id: e.target.value })} disabled={!f.programme_id || cohorts === null || !cohorts?.length} required>
               <option value="">{!f.programme_id ? 'Choose a programme first' : cohorts === null ? 'Loading classes...' : cohorts.length ? 'Select class / cohort' : 'No classes listed'}</option>
               {(cohorts || []).map((cohort) => <option key={cohort.id} value={cohort.id}>{cohort.name}</option>)}
-            </select>
+            </PillSelect>
             <button className="btn btn-primary lecturer-add-course" disabled={programmes === null || !programmes?.length}>Add course</button>
           </form>
           <p className="note">Each course targets one class/cohort. Existing payment items keep the cohort they were published for; remove the course rep before changing a course target.</p>
@@ -1032,7 +1028,7 @@ export function Lecturer() {
         courses.length === 0 ? <Empty>Add a course first, then appoint its course rep here.</Empty> : (
           <>
             <div className="rep-toolbar">
-              <p className="note">Enter the verified email on the student’s Swint account. Prepare the invitation and send it from your email app; the student must accept while signed in to that account and be in this course’s programme and class/cohort.</p>
+              <p className="note">Enter the verified email on the student’s Swint' account. Prepare the invitation and send it from your email app; the student must accept while signed in to that account and be in this course’s programme and class/cohort.</p>
               <button className="btn btn-ghost btn-sm" type="button" onClick={load}>Refresh status</button>
             </div>
             {repQueryError && <p className="error" role="alert">{repQueryError}</p>}
@@ -1040,25 +1036,50 @@ export function Lecturer() {
             <ul className="rows">{courses.map((c) => <RepRow key={c.id} course={c} rep={reps[c.id]} pending={pendingReps[c.id]} hasRepError={Boolean(repQueryError)} onChanged={load} />)}</ul>
           </>)) : (
         selectedItem ? <ItemPaidStudents item={selectedItem} onBack={() => setSelectedItem(null)} /> : courses.length === 0 ? <Empty>Add a course first. Every item belongs to one of your courses.</Empty> : (
-          <>
-            <ItemForm key={courses.length} courses={courses} reps={reps} courseRequired onCreated={load} />
-            <h2>Your items</h2>
-            {itemsError && <p className="error" role="alert">{itemsError}</p>}
-            {itemStatsError && <p className="error" role="alert">{itemStatsError}</p>}
-            <ItemList
-              items={items}
-              onClose={close}
-              onViewPaid={setSelectedItem}
-              paymentStats={itemStats}
-              paymentStatsLoading={itemStatsLoading}
-              paymentStatsError={Boolean(itemStatsError)}
-              empty="You have not published any items yet."
-            />
-          </>))}
+          <div className="lecturer-items-section">
+            <div className="lecturer-items-overview">
+              <div className="lecturer-items-intro">
+                <span className="lecturer-items-intro-icon"><CreditCard size={22} aria-hidden="true" /></span>
+                <div><span className="student-eyebrow">COURSE COLLECTIONS</span><h2>Manage your items</h2><p>Publish course fees and materials, then follow payment activity in one place.</p></div>
+              </div>
+              <div className="lecturer-items-stats" aria-label="Item summary">
+                <article><span><ReceiptText size={15} aria-hidden="true" />Published</span><b>{itemsError ? '—' : items.length}</b></article>
+                <article><span><CheckCircle2 size={15} aria-hidden="true" />Open</span><b>{itemsError ? '—' : openItemCount}</b></article>
+                <article><span><CircleDollarSign size={15} aria-hidden="true" />Collected</span><b>{itemsError || itemStatsLoading || itemStatsError ? '—' : naira(collectedAmountKobo)}</b></article>
+              </div>
+            </div>
+            <section className="lecturer-item-composer" aria-labelledby="lecturer-item-composer-title">
+              <div className="lecturer-items-section-heading">
+                <span className="lecturer-items-section-icon"><ReceiptText size={18} aria-hidden="true" /></span>
+                <div><h2 id="lecturer-item-composer-title">Publish an item</h2><p>Set the price, deadline, course, and payment options.</p></div>
+              </div>
+              <ItemForm key={courses.length} courses={courses} reps={reps} courseRequired onCreated={load} />
+            </section>
+            <section className="lecturer-published-items" aria-labelledby="lecturer-published-items-title">
+              <div className="lecturer-items-section-heading">
+                <span className="lecturer-items-section-icon"><BookOpen size={18} aria-hidden="true" /></span>
+                <div><h2 id="lecturer-published-items-title">Published items</h2><p>Manage availability and review collections from your courses.</p></div>
+                <span className="lecturer-items-count">{itemsError ? '—' : items.length}</span>
+              </div>
+              {itemsError && <p className="error" role="alert">{itemsError}</p>}
+              {itemStatsError && <p className="error" role="alert">{itemStatsError}</p>}
+              <ItemList
+                items={items}
+                onClose={close}
+                onReopen={reopen}
+                onViewPaid={setSelectedItem}
+                paymentStats={itemStats}
+                paymentStatsLoading={itemStatsLoading}
+                paymentStatsError={Boolean(itemStatsError)}
+                empty="You have not published any items yet."
+              />
+            </section>
+          </div>
+        ))}
             </section>
           )}
         </main>
-        <footer className="lecturer-footer"><span>© {new Date().getFullYear()} Swint. All rights reserved.</span><span><CheckCircle2 size={14} aria-hidden="true" />Lecturer workspace</span></footer>
+        <footer className="lecturer-footer"><span>© {new Date().getFullYear()} Swint'. All rights reserved.</span><span><CheckCircle2 size={14} aria-hidden="true" />Lecturer workspace</span></footer>
       </div>
       <SupportAgentButton onClick={() => { navigation.navigate('Support'); setSidebarOpen(false); }} />
     </div>

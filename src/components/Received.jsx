@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import PillSelect from './PillSelect.jsx';
 import { Download } from 'lucide-react';
 import { sb } from '../supabase';
 import { fn } from '../api';
@@ -82,9 +83,9 @@ export function Payout() {
         : !open ? <><p>Add a bank account before anyone can pay you with Paystack.</p><button className="btn btn-primary btn-sm" onClick={show}>Add bank account</button></>
         : (
           <div className="stack">
-            <label className="field"><span>Bank</span><select className="input" value={f.bank_code} onChange={change('bank_code')} disabled={banksStatus !== 'loaded'}><option value="" disabled>{banksStatus === 'loading' ? 'Loading banks...' : banksStatus === 'loaded' ? 'Choose your bank' : 'Bank list unavailable'}</option>{banks.map((b) => <option key={b.code} value={b.code}>{b.name}</option>)}</select></label>
+            <label className="field"><span>Bank</span><PillSelect className="input" value={f.bank_code} onChange={change('bank_code')} disabled={banksStatus !== 'loaded'}><option value="" disabled>{banksStatus === 'loading' ? 'Loading banks...' : banksStatus === 'loaded' ? 'Choose your bank' : 'Bank list unavailable'}</option>{banks.map((b) => <option key={b.code} value={b.code}>{b.name}</option>)}</PillSelect></label>
             {banksStatus === 'error' && <button className="linkbtn" type="button" onClick={show}>Retry loading banks</button>}
-            <label className="field"><span>Account number</span><input className="input" inputMode="numeric" maxLength={10} value={f.account_number} onChange={change('account_number')} disabled={banksStatus !== 'loaded'} /></label>
+            <label className="field"><span>Account number</span><input className="input" inputMode="numeric" maxLength={10} placeholder="10-digit account number" value={f.account_number} onChange={change('account_number')} disabled={banksStatus !== 'loaded'} /></label>
             {resolving && <p role="status">Confirming account name with Paystack...</p>}
             {name && <p className="ok">Account name: {name}</p>}
             {err && <p className="error" role="alert">{err}</p>}
@@ -144,7 +145,7 @@ export default function Received({ items = [] }) {
 
   const exportRows = () => downloadCsv(
     'received-payments.csv',
-    ['Item', 'Student Name', 'Matric Number', 'Payment Date', 'Amount Received (NGN)', 'Total Paid (NGN)', 'Status', 'Provider', 'Transaction Code', 'Provider Reference', 'Verification Details'],
+    ['Item', 'Student Name', 'Matric / Application Number', 'Payment Date', 'Amount Received (NGN)', 'Total Paid (NGN)', 'Status', 'Provider', 'Transaction Code', 'Provider Reference', 'Verification Details'],
     filteredRows.map((payment) => [
       payment.item?.title,
       payment.student_name,
@@ -163,27 +164,29 @@ export default function Received({ items = [] }) {
   return (
     <>
       <Payout />
-      <h2>Payments received</h2>
-      <div className="roster-toolbar payment-toolbar">
-        <input className="input" type="search" placeholder="Search student, matric number or transaction" aria-label="Search payments" value={query} onChange={(event) => setQuery(event.target.value)} />
-        <select className="input" aria-label="Filter payments by status" value={status} onChange={(event) => setStatus(event.target.value)}>
-          <option value="all">All statuses</option>
-          {['success', 'pending', 'initiated', 'failed'].map((value) => <option key={value} value={value}>{value[0].toUpperCase() + value.slice(1)}</option>)}
-        </select>
-        <select className="input" aria-label="Filter payments by item" value={itemId} onChange={(event) => setItemId(event.target.value)}>
-          <option value="all">All items</option>
-          {items.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
-        </select>
-        <button className="btn btn-primary btn-sm" type="button" onClick={exportRows} disabled={!filteredRows.length}>
-          <Download size={15} aria-hidden="true" />Export CSV
-        </button>
-      </div>
-      {error && <p className="error" role="alert">{error}</p>}
-      {rows === null && !error
-        ? <p role="status">Loading payments...</p>
-        : error
-          ? null
-          : <PaymentList rows={filteredRows} mode="received" empty={rows.length ? 'No payments match these filters.' : 'No payments yet. They appear here once the bank confirms them.'} />}
+      <section className="lecturer-received-section" aria-labelledby="lecturer-received-heading">
+        <h2 id="lecturer-received-heading">Payments received</h2>
+        <div className="roster-toolbar payment-toolbar">
+          <input className="input" type="search" placeholder="Search student, identifier or transaction" aria-label="Search payments" value={query} onChange={(event) => setQuery(event.target.value)} />
+          <PillSelect className="input" aria-label="Filter payments by status" value={status} onChange={(event) => setStatus(event.target.value)}>
+            <option value="all">All statuses</option>
+            {['success', 'pending', 'initiated', 'failed'].map((value) => <option key={value} value={value}>{value[0].toUpperCase() + value.slice(1)}</option>)}
+          </PillSelect>
+          <PillSelect className="input" aria-label="Filter payments by item" value={itemId} onChange={(event) => setItemId(event.target.value)}>
+            <option value="all">All items</option>
+            {items.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
+          </PillSelect>
+          <button className="btn btn-primary btn-sm" type="button" onClick={exportRows} disabled={!filteredRows.length}>
+            <Download size={15} aria-hidden="true" />Export CSV
+          </button>
+        </div>
+        {error && <p className="error" role="alert">{error}</p>}
+        {rows === null && !error
+          ? <p role="status">Loading payments...</p>
+          : error
+            ? null
+            : <PaymentList rows={filteredRows} mode="received" empty={rows.length ? 'No payments match these filters.' : 'No payments yet. They appear here once the bank confirms them.'} />}
+      </section>
     </>
   );
 }

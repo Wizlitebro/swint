@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import PillSelect from './PillSelect.jsx';
 import { ArrowLeft, Download } from 'lucide-react';
 import { sb } from '../supabase';
 import { downloadCsv } from '../lib/csv.js';
@@ -73,7 +74,7 @@ export default function ItemPaidStudents({ item, onBack }) {
 
   const exportRows = () => downloadCsv(
     csvFilename(item.title),
-    ['Item', 'Student Name', 'Matric Number', 'Payment Date', 'Amount (NGN)', 'Status', 'Provider', 'Transaction Code', 'Provider Reference', 'Verification Details'],
+    ['Item', 'Student Name', 'Matric / Application Number', 'Payment Date', 'Amount (NGN)', 'Status', 'Provider', 'Transaction Code', 'Provider Reference', 'Verification Details'],
     filteredRows.map((payment) => [
       item.title,
       payment.student_name,
@@ -102,22 +103,22 @@ export default function ItemPaidStudents({ item, onBack }) {
         <div className="panel"><span>Amount collected</span><b className="currency">{rows === null ? '—' : naira(amountCollected)}</b></div>
         {item.course_id && <div className="panel"><span>Target students</span><b>{targetCount == null ? '—' : targetCount}</b></div>}
       </div>
-      <p className="note">{item.course?.code ? `${item.course.code}: ${item.course.title} · ` : ''}Item price: {naira(item.amount_kobo)}. Student matric numbers are optional and may be blank if not provided.</p>
+      <p className="note">{item.course?.code ? `${item.course.code}: ${item.course.title} · ` : ''}Item price: {naira(item.amount_kobo)}. Student identifiers may be a matric or application number; older accounts may not have one.</p>
       {targetError && <p className="error" role="alert">{targetError}</p>}
       <div className="roster-toolbar">
         <input
           className="input"
           type="search"
-          placeholder="Search student name or matric number"
-          aria-label="Search paid students by name or matric number"
+          placeholder="Search student name or identifier"
+          aria-label="Search paid students by name or identifier"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />
-        <select className="input" aria-label="Filter payments by status" value={status} onChange={(event) => setStatus(event.target.value)}>
+        <PillSelect className="input" aria-label="Filter payments by status" value={status} onChange={(event) => setStatus(event.target.value)}>
           <option value="success">Paid</option>
           <option value="all">All statuses</option>
           {STATUSES.filter((value) => value !== 'success').map((value) => <option key={value} value={value}>{value[0].toUpperCase() + value.slice(1)}</option>)}
-        </select>
+        </PillSelect>
         <button className="btn btn-primary btn-sm" type="button" onClick={exportRows} disabled={!filteredRows.length}>
           <Download size={15} aria-hidden="true" />Export CSV
         </button>
@@ -128,7 +129,7 @@ export default function ItemPaidStudents({ item, onBack }) {
       ) : (
         <div className="tablewrap">
           <table>
-            <thead><tr><th>Student Name</th><th>Matric Number</th><th>Payment Date</th><th>Amount</th><th>Status</th><th>Proof / verification</th></tr></thead>
+            <thead><tr><th>Student Name</th><th>Matric / Application Number</th><th>Payment Date</th><th>Amount</th><th>Status</th><th>Proof / verification</th></tr></thead>
             <tbody>{filteredRows.map((payment) => (
               <tr key={payment.id}>
                 <td>{payment.student_name}</td>

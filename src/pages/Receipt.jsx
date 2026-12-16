@@ -147,7 +147,7 @@ function saveOfflineReceipt(payment, ownerUid) {
 
 export default function Receipt({ shared = false }) {
   const { id, token } = useParams();
-  const { user } = useAuth();
+  const { user, profile } = useAuth();
   const [online, setOnline] = useState(navigator.onLine);
   const [p, setP] = useState(null);
   const [paymentError, setPaymentError] = useState('');
@@ -229,7 +229,7 @@ export default function Receipt({ shared = false }) {
       return () => { active = false; };
     }
     sb.from('payments')
-      .select('id,tx_code,status,total_kobo,amount_kobo,payer_name,paid_at,provider,item:items(title,image_urls,payee_name,programme:academic_programmes(name,department:departments(name,academic_unit:academic_units(name),school:schools(short_name,name))),cohort:academic_cohorts(name),course:courses(code,title,lecturer_name))')
+      .select('id,tx_code,status,total_kobo,amount_kobo,payer_name,payer_identifier,paid_at,provider,item:items(title,image_urls,payee_name,programme:academic_programmes(name,department:departments(name,academic_unit:academic_units(name),school:schools(short_name,name))),cohort:academic_cohorts(name),course:courses(code,title,lecturer_name))')
       .eq('id', id)
       .maybeSingle()
       .then(({ data, error }) => {
@@ -420,7 +420,7 @@ export default function Receipt({ shared = false }) {
     return (
       <main className="wrap receipt-state-page">
         <p className="error" role="alert">{paymentError}</p>
-        <Link to={shared ? '/' : '/student'}>{shared ? 'Back to Swint' : 'Back to dashboard'}</Link>
+        <Link to={shared ? '/' : '/student'}>{shared ? "Back to Swint'" : 'Back to dashboard'}</Link>
       </main>
     );
   }
@@ -429,7 +429,7 @@ export default function Receipt({ shared = false }) {
     return (
       <main className="wrap receipt-state-page">
         <p>This payment has not been confirmed yet.</p>
-        <Link to={shared ? '/' : '/student'}>{shared ? 'Back to Swint' : 'Back'}</Link>
+        <Link to={shared ? '/' : '/student'}>{shared ? "Back to Swint'" : 'Back'}</Link>
       </main>
     );
   }
@@ -460,7 +460,7 @@ export default function Receipt({ shared = false }) {
       <div className="wrap receipt-page-inner">
         <header className="page-top">
           <Logo />
-          <Link to={shared ? '/' : '/student'} className="btn btn-ghost btn-sm">{shared ? 'Visit Swint' : 'My dashboard'}</Link>
+          <Link to={shared ? '/' : '/student'} className="btn btn-ghost btn-sm">{shared ? "Visit Swint'" : 'My dashboard'}</Link>
         </header>
 
         <header className="receipt-header">
@@ -504,7 +504,7 @@ export default function Receipt({ shared = false }) {
                   <div className="item-title">{p.item?.title}</div>
                   <div className="item-subtitle">{p.item?.course ? `${p.item.course.code} · ${p.item.course.title}` : 'Campus dues payment'}</div>
                 </div>
-                <div className="item-amount">{naira(p.total_kobo)}</div>
+                <div className="item-amount" style={{ color: 'rgb(var(--receipt-amount-color))', WebkitTextFillColor: 'rgb(var(--receipt-amount-color))' }}>{naira(p.total_kobo)}</div>
               </div>
 
               <div className="receipt-divider"></div>
@@ -514,6 +514,12 @@ export default function Receipt({ shared = false }) {
                   <span className="row-label">Paid by</span>
                   <span className="row-value">{p.payer_name}</span>
                 </div>
+                {!shared && (p.payer_identifier || profile?.matric_number) && (
+                  <div className="receipt-row">
+                    <span className="row-label">Matric / application number</span>
+                    <span className="row-value">{p.payer_identifier || profile.matric_number}</span>
+                  </div>
+                )}
                 {paidToDisplay && (
                   <div className="receipt-row">
                     <span className="row-label">Paid to</span>
@@ -548,7 +554,7 @@ export default function Receipt({ shared = false }) {
 
               <div className="receipt-total-row">
                 <span className="total-label">Total paid</span>
-                <span className="total-amount">{naira(p.total_kobo)}</span>
+                <span className="total-amount" style={{ color: 'rgb(var(--receipt-amount-color))', WebkitTextFillColor: 'rgb(var(--receipt-amount-color))' }}>{naira(p.total_kobo)}</span>
               </div>
 
               <div className="receipt-copy-section">
@@ -557,7 +563,7 @@ export default function Receipt({ shared = false }) {
                   <span className="mono">{p.tx_code}</span>
                   {!shared && (
                     <button
-                      className="copy-reference-button"
+                      className={`copy-reference-button${referenceCopied ? ' is-copied' : ''}`}
                       type="button"
                       onClick={copyReference}
                       aria-label={referenceCopied ? 'Transaction reference copied' : 'Copy transaction reference'}
@@ -638,7 +644,7 @@ export default function Receipt({ shared = false }) {
         {!shared && err && <p className="error receipt-qr-error" role="alert">{err}</p>}
         {!shared && <Link to="/student" className="btn btn-primary receipt-dashboard-link">Back to my dashboard</Link>}
       </div>
-      <p className="receipt-back-link"><Link to={shared ? '/' : '/student'}>{shared ? 'Back to Swint' : 'Back to my items'}</Link></p>
+      <p className="receipt-back-link"><Link to={shared ? '/' : '/student'}>{shared ? "Back to Swint'" : 'Back to my items'}</Link></p>
       {!shared && (
         <ConfirmDialog
           open={confirmDisableShare}

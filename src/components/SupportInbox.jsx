@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import PillSelect from './PillSelect.jsx';
+import { ArrowUp, Check, ChevronDown, Copy, SquarePen } from 'lucide-react';
 import { sb } from '../supabase';
 import { useAuth } from '../auth.jsx';
 import PlatformGuide from './PlatformGuide.jsx';
@@ -9,21 +11,56 @@ const KIND_LABEL = {
   approval_request: 'Approval request',
 };
 
+const STARTER_PROMPTS = [
+  { label: 'Help with a payment', kind: 'complaint', subject: 'Help with a payment', body: 'I need help with a payment.' },
+  { label: 'Request an approval', kind: 'approval_request', subject: 'Request approval', body: 'I would like to request approval for:' },
+  { label: 'Share feedback', kind: 'feedback', subject: 'Platform feedback', body: 'I would like to share feedback about:' },
+];
+const INSTITUTION_CORRECTION_PROMPT = {
+  label: 'Request an institution correction',
+  kind: 'complaint',
+  subject: 'Institution correction request',
+  body: 'I am requesting a correction to my institution. The correct institution is:',
+};
+
+function resizeComposer(textarea) {
+  textarea.style.height = 'auto';
+  const contentHeight = textarea.scrollHeight;
+  const isMultiLine = contentHeight > 32 || textarea.value.includes('\n');
+  const nextHeight = isMultiLine ? Math.min(contentHeight, 180) : 24;
+  textarea.style.height = `${nextHeight}px`;
+  textarea.style.overflowY = contentHeight > 180 ? 'auto' : 'hidden';
+  textarea.closest('.support-composer-input')?.classList.toggle('is-multiline', isMultiLine);
+}
+
+function CloudMascot({ className = '' }) {
+  return <img className={`support-cloud-mascot ${className}`} src="/images/swint-support-cloud.png" alt="Swint' support" width="699" height="445" />;
+}
+
 export default function SupportInbox({ adminMode = false, onNavigate }) {
   const { profile } = useAuth();
   const [rows, setRows] = useState(null);
   const [supportTab, setSupportTab] = useState('requests');
   const [f, setF] = useState({ kind: 'feedback', subject: '', body: '', recipient_scope: 'platform' });
   const [replies, setReplies] = useState({});
+  const [schools, setSchools] = useState([]);
+  const [institutionChoices, setInstitutionChoices] = useState({});
+  const [archiveChoices, setArchiveChoices] = useState({});
   const [err, setErr] = useState('');
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
+  const [copiedResponseId, setCopiedResponseId] = useState(null);
+  const composerRef = useRef(null);
+
+  useEffect(() => {
+    if (composerRef.current) resizeComposer(composerRef.current);
+  }, [f.body]);
 
   const load = useCallback(async () => {
     setErr('');
     const query = adminMode
       ? sb.from('support_requests')
-          .select('id,school_id,sender_id,sender_role,recipient_scope,kind,subject,body,status,admin_response,resolved_at,created_at,sender:profiles(full_name,email)')
+          .select('id,school_id,sender_id,sender_role,recipient_scope,kind,subject,body,status,admin_response,resolved_at,created_at,sender:profiles(full_name,email,school_id,school:schools(short_name,name))')
           .order('created_at', { ascending: false })
           .limit(100)
       : sb.from('support_requests')
@@ -37,9 +74,21 @@ export default function SupportInbox({ adminMode = false, onNavigate }) {
       setRows([]);
       return;
     }
-    setRows(data || []);
+    const tickets = data || [];
+    setRows(tickets);
     if (adminMode) {
-      setReplies(Object.fromEntries((data || []).map((r) => [r.id, r.admin_response || ''])));
+      const { data: activeSchools, error: schoolError } = await sb.from('schools')
+        .select('id,short_name,name').eq('active', true).order('short_name');
+      if (schoolError) {
+        setErr(`Could not load institutions for support requests: ${schoolError.message}`);
+        setSchools([]);
+      } else {
+        setSchools(activeSchools || []);
+      }
+      setReplies(Object.fromEntries(tickets.map((r) => [r.id, r.admin_response || ''])));
+      setInstitutionChoices((current) => Object.fromEntries(tickets
+        .filter((r) => r.kind === 'complaint' && ['student', 'lecturer'].includes(r.sender_role))
+        .map((r) => [r.id, current[r.id] || ''])));
     }
   }, [adminMode, profile.id]);
 
@@ -62,7 +111,7 @@ export default function SupportInbox({ adminMode = false, onNavigate }) {
       });
       if (error) throw error;
       setF({ ...f, subject: '', body: '' });
-      setMsg(f.recipient_scope === 'institution' ? 'Sent to your Institution Admin.' : 'Sent to Swint support.');
+      setMsg(f.recipient_scope === 'institution' ? 'Sent to your Institution Admin.' : "Sent to Swint' support.");
       await load();
     } catch (error) {
       setErr(error.message.includes('row-level security')
@@ -93,6 +142,41 @@ export default function SupportInbox({ adminMode = false, onNavigate }) {
     }
   };
 
+  const changeProfileInstitution = async (ticket) => {
+    const schoolId = institutionChoices[ticket.id];
+    if (!schoolId || schoolId === ticket.sender?.school_id) {
+      setErr('Choose a different active institution before processing this complaint.');
+      return;
+    }
+    const response = (replies[ticket.id] || '').trim()
+      || 'Your institution was updated following your Support complaint. Please select your faculty and department again in Account.';
+    if (response.length > 400) {
+      setErr('The support response must be 400 characters or fewer.');
+      return;
+    }
+    const schoolName = schools.find((school) => school.id === schoolId)?.name || 'the selected institution';
+    if (!window.confirm(`Change ${ticket.sender?.full_name || 'this user'}'s institution to ${schoolName} and resolve this complaint?`)) return;
+    setErr('');
+    setMsg('');
+    setBusy(true);
+    try {
+      const { error } = await sb.rpc('admin_change_profile_school_from_support', {
+        p_profile_id: ticket.sender_id,
+        p_school_id: schoolId,
+        p_archive_items: Boolean(archiveChoices[ticket.id]),
+        p_support_request_id: ticket.id,
+        p_admin_response: response,
+      });
+      if (error) throw error;
+      setMsg('The lecturer institution was updated and the complaint was resolved.');
+      await load();
+    } catch (error) {
+      setErr(`Could not process the institution complaint: ${error.message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const deleteTicket = async (ticket) => {
     if (!window.confirm(`Permanently delete "${ticket.subject}" from the support inbox?`)) return;
     setErr('');
@@ -110,18 +194,50 @@ export default function SupportInbox({ adminMode = false, onNavigate }) {
     }
   };
 
+  const startPrompt = (prompt) => {
+    const { label, ...request } = prompt;
+    setF((current) => ({ ...current, ...request }));
+    window.setTimeout(() => composerRef.current?.focus(), 0);
+  };
+
+  const startNewRequest = () => {
+    setSupportTab('requests');
+    setErr('');
+    setMsg('');
+    setF((current) => ({ ...current, kind: 'feedback', subject: '', body: '' }));
+    window.setTimeout(() => composerRef.current?.focus(), 0);
+  };
+
+  const copyResponse = async (id, response) => {
+    try {
+      await navigator.clipboard.writeText(response);
+      setCopiedResponseId(id);
+      window.setTimeout(() => setCopiedResponseId(null), 1800);
+    } catch (copyError) {
+      setErr(`Could not copy the support response: ${copyError.message}`);
+    }
+  };
+
   return (
-    <section className="panel stack">
-      <div>
-        <h2>{supportTab === 'guide' ? 'Platform Guide / Walkthrough' : 'Feedback, complaints & approvals'}</h2>
-        <p className="note">
-          {supportTab === 'guide'
-            ? 'Follow the steps for your role and use the shortcuts to open each section.'
-            : adminMode
-            ? 'Review student and lecturer submissions, leave a short note, and approve or resolve items.'
-            : 'Send feedback, report an issue, or request approval (max 500 characters; up to 3 open items at a time).' }
-        </p>
-      </div>
+    <section className={`support-conversation${adminMode ? ' is-admin' : ''}`}>
+      <header className="support-conversation-header">
+        <div className="support-conversation-title">
+          <span className="support-title-avatar"><CloudMascot /></span>
+          <div>
+            <h2>{supportTab === 'guide' ? 'Platform Guide' : adminMode ? 'Support inbox' : 'Support'} <ChevronDown size={17} aria-hidden="true" /></h2>
+            <p>{supportTab === 'guide'
+              ? 'Follow the steps for your role and use the shortcuts to open each section.'
+              : adminMode
+                ? 'Review requests and respond using the existing support workflow.'
+                : 'Ask a question, share feedback, or request approval.'}</p>
+          </div>
+        </div>
+        {!adminMode && supportTab === 'requests' && (
+          <button type="button" className="support-new-request" onClick={startNewRequest} aria-label="Start a new support request" title="New support request">
+            <SquarePen size={18} strokeWidth={1.7} aria-hidden="true" />
+          </button>
+        )}
+      </header>
 
       <div className="support-page-tabs" role="tablist" aria-label="Support sections">
         <button type="button" role="tab" aria-selected={supportTab === 'requests'} className={supportTab === 'requests' ? 'is-active' : ''} onClick={() => setSupportTab('requests')}>Feedback & requests</button>
@@ -130,72 +246,185 @@ export default function SupportInbox({ adminMode = false, onNavigate }) {
 
       {supportTab === 'guide' ? <PlatformGuide role={profile.role} onNavigate={onNavigate} /> : (
         <>
+          {err && <p className="error support-alert" role="alert">{err}</p>}
+          {msg && <p className="ok support-alert" role="status">{msg}</p>}
+
+          <div className={`support-thread${rows?.length ? ' has-messages' : ' is-empty'}`} aria-live="polite">
+            {rows === null ? (
+              <div className="support-empty-state support-loading-state">
+                <CloudMascot />
+                <span>Loading support history…</span>
+              </div>
+            ) : rows.length === 0 && !adminMode ? (
+              <div className="support-empty-state">
+                <CloudMascot />
+                <h3>How can we help?</h3>
+                <p>Choose a starting point or write your own request.</p>
+                <div className="support-starter-prompts">
+                  {[...STARTER_PROMPTS, ...(profile.role === 'lecturer' || profile.role === 'student' ? [INSTITUTION_CORRECTION_PROMPT] : [])].map((prompt) => (
+                    <button type="button" key={prompt.label} onClick={() => startPrompt(prompt)}>{prompt.label}</button>
+                  ))}
+                </div>
+              </div>
+            ) : rows.length === 0 ? (
+              <div className="support-empty-state support-loading-state">
+                <CloudMascot />
+                <span>No feedback, complaints, or approval requests yet.</span>
+              </div>
+            ) : (
+              <div className="support-message-list">
+                {rows.map((r) => (
+                  <article key={r.id} className={`support-ticket-thread${adminMode ? ' is-admin-thread' : ''}`}>
+                    <div className={`support-user-message${adminMode ? ' is-inbox-message' : ''}`}>
+                      {adminMode && <span className="support-agent-avatar" aria-hidden="true">{(r.sender?.full_name || 'U').trim().slice(0, 1).toUpperCase()}</span>}
+                      <div className="support-user-bubble">
+                        {adminMode && <small>{r.sender?.full_name || r.sender_id} · {r.sender_role}</small>}
+                        <b>{r.subject}</b>
+                        <p>{r.body}</p>
+                        <span className="support-ticket-meta">
+                          <span className="badge">{KIND_LABEL[r.kind] || r.kind}</span>
+                          <span className={`badge ${r.status === 'open' ? 'warn' : 'ok-b'}`}>{r.status.replace('_', ' ')}</span>
+                          <time dateTime={r.created_at}>{new Date(r.created_at).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' })}</time>
+                        </span>
+                      </div>
+                    </div>
+                    {r.admin_response ? (
+                      <div className={`support-response-row${adminMode ? ' is-admin-response support-admin-response' : ''}`}>
+                        {!adminMode && <span className="support-agent-avatar" aria-hidden="true"><CloudMascot /></span>}
+                        <div className="support-response-content">
+                          <div className="support-response-text">{r.admin_response}</div>
+                          <small>{adminMode ? 'Your response' : "Swint' support"} · {r.resolved_at ? new Date(r.resolved_at).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' }) : 'Reply'}</small>
+                          {!adminMode && (
+                            <button type="button" className="support-copy-response" onClick={() => copyResponse(r.id, r.admin_response)} aria-label={copiedResponseId === r.id ? 'Response copied' : 'Copy response'}>
+                              {copiedResponseId === r.id ? <Check size={16} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}
+                              {copiedResponseId === r.id ? 'Copied' : 'Copy'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ) : !adminMode ? (
+                      <div className="support-response-row support-pending-row">
+                        <span className="support-agent-avatar" aria-hidden="true"><CloudMascot /></span>
+                        <div className="support-response-content">
+                          <div className="support-response-text">{r.status === 'open' ? 'Your request is with the support team.' : `Request ${r.status.replace('_', ' ')}.`}</div>
+                          <small>Swint' support</small>
+                        </div>
+                      </div>
+                    ) : null}
+                    {adminMode && (
+                      <div className="support-admin-actions">
+                        {r.kind === 'complaint' && ['student', 'lecturer'].includes(r.sender_role) && r.status === 'open' && (
+                          <div className="stack support-institution-transfer">
+                            <p className="note">
+                              Institution change requests can only be processed from this open complaint.
+                              Current institution: {r.sender?.school?.short_name || r.sender?.school?.name || 'Unavailable'}.
+                            </p>
+                            <label className="field">
+                              <span>Correct institution</span>
+                              <PillSelect
+                                className="input"
+                                value={institutionChoices[r.id] || ''}
+                                onChange={(event) => setInstitutionChoices({ ...institutionChoices, [r.id]: event.target.value })}
+                              >
+                                <option value="">Select an active institution</option>
+                                {schools.map((school) => <option key={school.id} value={school.id}>{school.short_name} — {school.name}</option>)}
+                              </PillSelect>
+                            </label>
+                            {r.sender_role === 'lecturer' && (
+                              <label className="checks">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(archiveChoices[r.id])}
+                                  onChange={(event) => setArchiveChoices({ ...archiveChoices, [r.id]: event.target.checked })}
+                                />
+                                <span>Archive the lecturer's active items at the old institution</span>
+                              </label>
+                            )}
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              disabled={busy || !institutionChoices[r.id] || institutionChoices[r.id] === r.sender?.school_id}
+                              onClick={() => changeProfileInstitution(r)}
+                            >
+                              Change institution and resolve complaint
+                            </button>
+                          </div>
+                        )}
+                        <input
+                          className="input"
+                          maxLength={400}
+                          placeholder="Optional note or decision reason..."
+                          value={replies[r.id] ?? ''}
+                          onChange={(e) => setReplies({ ...replies, [r.id]: e.target.value })}
+                        />
+                        <div className="cta">
+                          <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => updateTicket(r.id, 'approved')}>Approve</button>
+                          <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => updateTicket(r.id, 'resolved')}>Mark resolved</button>
+                          {r.status !== 'open' && <button type="button" className="linkbtn" disabled={busy} onClick={() => updateTicket(r.id, 'open')}>Reopen</button>}
+                          <button type="button" className="linkbtn danger-button" disabled={busy} onClick={() => deleteTicket(r)}>Delete</button>
+                        </div>
+                      </div>
+                    )}
+                  </article>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {!adminMode && busy && (
+            <div className="support-thinking" role="status"><CloudMascot />Sending your request…</div>
+          )}
+
           {!adminMode && (
-            <form onSubmit={submit} className="stack support-feedback-form">
+            <form onSubmit={submit} className="support-composer">
               <div className={`support-select-row${profile.school_id ? ' has-recipient' : ''}`}>
                 {profile.school_id && (
-                  <select className="input" aria-label="Send feedback to" value={f.recipient_scope} onChange={(e) => setF({ ...f, recipient_scope: e.target.value })}>
-                    <option value="platform">Swint platform support</option>
+                  <PillSelect className="input" aria-label="Send feedback to" value={f.recipient_scope} onChange={(e) => setF({ ...f, recipient_scope: e.target.value })}>
+                    <option value="platform">Swint' platform support</option>
                     <option value="institution">My Institution Admin</option>
-                  </select>
+                  </PillSelect>
                 )}
-                <select className="input" aria-label="Request type" value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}>
+                <PillSelect className="input" aria-label="Request type" value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}>
                   <option value="feedback">Feedback</option>
                   <option value="complaint">Complaint</option>
                   <option value="approval_request">Approval request</option>
-                </select>
+                </PillSelect>
               </div>
-              <input className="input support-topic-input" maxLength={120} placeholder="Short topic (e.g. Request approval for extra tutorial fee)" value={f.subject} onChange={(e) => setF({ ...f, subject: e.target.value })} required />
-              <label className="field support-details-field">
-                <span>Details ({f.body.length}/500)</span>
-                <textarea className="input area" rows="3" maxLength={500} placeholder="Write a concise note for Admin..." value={f.body} onChange={(e) => setF({ ...f, body: e.target.value })} required />
-              </label>
-              <button className="btn btn-primary support-send-button" disabled={busy}>{busy ? 'Sending...' : 'Send'}</button>
+              <input
+                className="input support-topic-input"
+                maxLength={120}
+                placeholder="Short topic"
+                aria-label="Request topic"
+                value={f.subject}
+                onChange={(e) => setF({ ...f, subject: e.target.value })}
+                required
+              />
+              <div className="support-composer-input">
+                <textarea
+                  ref={composerRef}
+                  className="input area"
+                  rows="1"
+                  maxLength={500}
+                  placeholder="Message Swint' support…"
+                  aria-label="Support request details"
+                  value={f.body}
+                  onChange={(e) => {
+                    resizeComposer(e.currentTarget);
+                    setF({ ...f, body: e.target.value });
+                  }}
+                  required
+                />
+                <div className="support-composer-footer">
+                  <button type="submit" className="support-send-button" disabled={busy} aria-label={busy ? 'Sending request' : 'Send request'} title={busy ? 'Sending…' : 'Send'}>
+                    {busy ? <span className="support-send-spinner" aria-hidden="true" /> : <ArrowUp size={19} strokeWidth={2} aria-hidden="true" />}
+                  </button>
+                </div>
+              </div>
+              <small className="support-composer-note">
+                Up to 3 open requests at a time · Your request is sent securely to the selected support team.
+                {f.body.length > 400 && <span className="support-character-count"> {f.body.length}/500 characters</span>}
+              </small>
             </form>
-          )}
-
-          {err && <p className="error" role="alert">{err}</p>}
-          {msg && <p className="ok" role="status">{msg}</p>}
-
-          {rows === null ? <p>Loading...</p> : rows.length === 0 ? (
-            <p className="empty">{adminMode ? 'No feedback, complaints, or approval requests yet.' : 'You have not sent any requests yet.'}</p>
-          ) : (
-            <div className="ticket-list">
-              {rows.map((r) => (
-                <article key={r.id} className="ticket-card">
-                  <div className="ticket-meta">
-                    <div>
-                      <b>{r.subject}</b>{' '}
-                      <span className="badge">{KIND_LABEL[r.kind] || r.kind}</span>{' '}
-                      <span className={'badge ' + (r.status === 'open' ? 'warn' : 'ok-b')}>{r.status.replace('_', ' ')}</span>
-                    </div>
-                    <small>
-                      {adminMode && `${r.sender?.full_name || r.sender_id} (${r.sender_role}) · `}
-                      {new Date(r.created_at).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' })}
-                    </small>
-                  </div>
-                  <p>{r.body}</p>
-                  {r.admin_response && <div className="ticket-reply"><b>Admin note:</b> {r.admin_response}</div>}
-                  {adminMode && (
-                    <div className="stack">
-                      <input
-                        className="input"
-                        maxLength={400}
-                        placeholder="Optional note or decision reason..."
-                        value={replies[r.id] ?? ''}
-                        onChange={(e) => setReplies({ ...replies, [r.id]: e.target.value })}
-                      />
-                      <div className="cta">
-                        <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => updateTicket(r.id, 'approved')}>Approve</button>
-                        <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => updateTicket(r.id, 'resolved')}>Mark resolved</button>
-                        {r.status !== 'open' && <button type="button" className="linkbtn" disabled={busy} onClick={() => updateTicket(r.id, 'open')}>Reopen</button>}
-                        <button type="button" className="linkbtn danger-button" disabled={busy} onClick={() => deleteTicket(r)}>Delete</button>
-                      </div>
-                    </div>
-                  )}
-                </article>
-              ))}
-            </div>
           )}
         </>
       )}

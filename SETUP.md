@@ -86,8 +86,8 @@ The campus-payment illustration is bundled locally; the app does not fetch artwo
 
 1. Run `supabase/migrations/009_site_customization.sql` after migration 008, then run `supabase/migrations/010_update_brand_marquee.sql`.
 2. The Super Admin's **Site settings** tab controls the global theme, landing headline and introduction, footer contact details, social links, and bank/payment-provider ticker.
-3. Choose from ten curated institutional palettes. The saved public theme applies to visitors who are not signed in to an institution.
-4. The **Use the receipt background on all dashboards** setting applies the receipt's green background to student, lecturer, and Super Admin dashboards; clear it to restore the plain dashboard background.
+3. Choose **Warm Gradient** (the default) or **Sky Blue**. The selected global theme applies to the public landing page and every user dashboard; only Super Admins can change it.
+4. Both options are stored in the existing `site_settings` row. Theme simplification requires no database migration. Legacy institution theme columns and per-user color-mode fields remain in the database for compatibility but are no longer read or updated by the app.
 5. Add testimonials only when you have a real quote and permission to publish it. New entries stay as drafts until you publish them; the landing page does not display invented reviews.
 6. The footer defaults to `builds2027@gmail.com` and WhatsApp `+234 813 798 1597`. Social profile icons stay unlinked until their URLs are entered in Site settings.
 7. The two-row marquee uses the single brand lineup saved by migration 010 in both rows; the second row moves in the opposite direction. It includes banks, payment providers, and Federal Polytechnic Nekede. Only names with bundled artwork are shown; logos retain their brand colors on transparent backgrounds and identify brands only, not endorsements or a promise that a provider is enabled.
@@ -106,11 +106,11 @@ The campus-payment illustration is bundled locally; the app does not fetch artwo
 8. File selection is styled in the lecturer item form and Admin illustration controls. Paystack and OPay are displayed with their local logos.
 9. Super Admin overview shows daily payment-amount candlesticks from recent successful transactions, compact payer-count lines by school, and payment-provider totals. Analytics and payment-query errors are shown in the dashboard instead of leaving it on a loading state.
 
-# Step 14: institution themes and permanent account deletion
+# Step 14: legacy theme fields and permanent account deletion
 
-1. Run `supabase/migrations/014_tenant_themes_and_account_deletion.sql` after migration 013. It adds theme settings to institutions, migrates the saved global theme to the new preset set, and creates the protected database cleanup function.
-2. In Super Admin → **Schools**, select a theme while adding an institution or open **Configure theme** for an existing institution. Choose one of ten palettes or set custom primary and accent colors; the live preview shows a course payment card, button, and Paid badge.
-3. Signed-in students and lecturers automatically receive their institution's theme throughout their portal and receipts. Visitors without an institution use the saved public theme, which defaults to Academic Prestige. The colors and fonts use semantic CSS tokens; Tailwind opacity utilities such as `bg-primary/10` are configured.
+1. Run `supabase/migrations/014_tenant_themes_and_account_deletion.sql` after migration 013 when setting up the protected account-deletion function. Its legacy institution theme columns are retained but no longer used by the app.
+2. Set the global theme in Super Admin → **Site settings**. The public page and all user accounts share the selected Warm Gradient or Sky Blue appearance. Institution branding controls only logos and landing ticker entries.
+3. No database migration is needed to simplify themes. Do not drop the legacy theme or color-mode columns; existing installations can leave them untouched.
 4. Permanent deletion removes the selected Supabase profile, payout details, linked courses, items, photos, and Swint payment rows. Delete the user's Firebase Authentication account separately before removing their Supabase profile. The Edge Function does not need Google service-account credentials; it uses the Supabase service role and verifies the caller is a Super Admin. The UI asks for one confirmation. Deletion remains blocked while there are pending/flagged payments or an unpaid OPay payout. It does not reverse payments or erase records held by Paystack, OPay, or banks.
 5. Deploy the Supabase-only cleanup function with the existing custom session-token check:
    `supabase functions deploy admin-delete-account --no-verify-jwt --project-ref YOUR_PROJECT_REF`

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { signOut } from 'firebase/auth';
 import { BookOpen, Building2, ClipboardList, LayoutDashboard, MessageSquare, UserCheck } from 'lucide-react';
+import AcademicDoodleBackground from '../components/AcademicDoodleBackground.jsx';
 import { useAuth } from '../auth.jsx';
 import { auth } from '../firebase';
 import { naira } from '../components/DashShell.jsx';
@@ -9,6 +10,7 @@ import { AcademicDirectory, LecturerApprovals } from './Admin.jsx';
 import { sb } from '../supabase';
 import AlertsBell from '../components/AlertsBell.jsx';
 import SupportInbox from '../components/SupportInbox.jsx';
+import LocationSharingMenuItem from '../components/LocationSharingMenuItem.jsx';
 import SupportAgentButton from '../components/SupportAgentButton.jsx';
 import NairaIcon from '../components/NairaIcon.jsx';
 import PortalAccountFooter from '../components/PortalAccountFooter.jsx';
@@ -58,6 +60,7 @@ export default function InstitutionAdmin() {
 
   return (
     <div className="institution-admin-workspace">
+      <AcademicDoodleBackground />
       <aside className="institution-admin-sidebar" aria-label="Institution admin navigation">
         <div className="institution-admin-brand"><Logo /><span>INSTITUTION ADMIN</span></div>
         <p className="institution-admin-sidebar-label">WORKSPACE</p>
@@ -67,8 +70,13 @@ export default function InstitutionAdmin() {
               <Icon size={17} aria-hidden="true" /><span>{label}</span>
             </button>
           ))}
+          <LocationSharingMenuItem className="institution-admin-nav-link location-sharing-nav-link" />
         </nav>
-        <PortalAccountFooter onMyAccount={() => setTab('My Account')} onLogout={() => signOut(auth)} />
+        <PortalAccountFooter
+          myAccountActive={tab === 'My Account'}
+          onMyAccount={() => setTab('My Account')}
+          onLogout={() => signOut(auth)}
+        />
       </aside>
       <div className="institution-admin-content">
         <header className="institution-admin-topbar">

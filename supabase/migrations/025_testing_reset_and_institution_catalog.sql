@@ -24,7 +24,6 @@ values
   ('Ekiti State University', 'EKSU', 'Ekiti', 'university'),
   ('Osun State University', 'UNIOSUN', 'Osun', 'university'),
   ('Covenant University', 'CU', 'Ogun', 'university'),
-  ('Federal Polytechnic Nekede', 'FPNO', 'Imo', 'polytechnic'),
   ('Yaba College of Technology', 'YABATECH', 'Lagos', 'polytechnic'),
   ('Federal Polytechnic Ilaro', 'FPI', 'Ogun', 'polytechnic'),
   ('Kaduna Polytechnic', 'KADPOLY', 'Kaduna', 'polytechnic'),
@@ -63,14 +62,14 @@ declare
     'UNILAG', 'UI', 'OAU', 'UNN', 'ABU', 'UNIBEN', 'UNIPORT',
     'UNIJOS', 'UNILORIN', 'UNICAL', 'FUTA', 'UNIZIK', 'LASU',
     'UNIABUJA', 'BUK', 'FUTMINNA', 'UNIUYO', 'EKSU', 'UNIOSUN',
-    'CU', 'FPNO', 'YABATECH', 'FPI', 'KADPOLY', 'BIDAPOLY',
+    'CU', 'YABATECH', 'FPI', 'KADPOLY', 'BIDAPOLY',
     'FEDPOLYADO', 'OKOPOLY', 'OFFAPOLY', 'EDEPOLY', 'AUCHIPOLY'
   ];
 begin
   insert into public.academic_units (school_id, unit_type, name)
   select s.id,
          case when s.institution_type = 'university' then 'faculty' else 'school' end,
-         unit_rows.unit_name || ' (Test Starter)'
+         unit_rows.unit_name
   from public.schools s
   cross join lateral unnest(
     case when s.institution_type = 'university' then university_units else polytechnic_units end
@@ -79,7 +78,7 @@ begin
   on conflict (school_id, unit_type, name) do nothing;
 
   insert into public.departments (school_id, academic_unit_id, name)
-  select s.id, u.id, entries.department_name || ' (Test Starter)'
+  select s.id, u.id, entries.department_name
   from (values
       ('university', 'Agriculture', 'Agricultural Economics'),
       ('university', 'Agriculture', 'Animal Science'),
@@ -147,24 +146,23 @@ begin
    and s.short_name = any(target_school_short_names)
   join public.academic_units u
     on u.school_id = s.id
-   and u.name = entries.unit_name || ' (Test Starter)'
+   and u.name = entries.unit_name
   on conflict (academic_unit_id, name) do nothing;
 
   insert into public.academic_programmes (department_id, name)
   select d.id,
          case when s.institution_type = 'university' then 'B.Sc. ' else 'ND/HND ' end
-         || left(d.name, length(d.name) - length(' (Test Starter)'))
-         || ' (Test Starter)'
+         || d.name
   from public.departments d
   join public.academic_units u on u.id = d.academic_unit_id
   join public.schools s on s.id = d.school_id
-  where d.name like '% (Test Starter)'
-    and u.name like '% (Test Starter)'
+  where d.name is not null
+    and u.name is not null
     and s.short_name = any(target_school_short_names)
   on conflict (department_id, name) do nothing;
 
   insert into public.academic_cohorts (programme_id, name)
-  select p.id, cohort_rows.name || ' (Test Starter)'
+  select p.id, cohort_rows.name
   from public.academic_programmes p
   join public.departments d on d.id = p.department_id
   join public.schools s on s.id = d.school_id
@@ -174,7 +172,7 @@ begin
       else array['ND I', 'ND II', 'HND I', 'HND II']
     end
   ) as cohort_rows(name)
-  where p.name like '% (Test Starter)'
+  where p.name is not null
     and s.short_name = any(target_school_short_names)
   on conflict (programme_id, name) do nothing;
 end;

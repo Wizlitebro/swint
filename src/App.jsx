@@ -1,6 +1,7 @@
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { RequireAuth, useAuth, homeFor } from './auth.jsx';
-import MouseGlow from './components/MouseGlow.jsx';
+import LocationSharingControl from './components/LocationSharingControl.jsx';
+import PwaInstallAnalytics from './components/PwaInstallAnalytics.jsx';
 import Landing from './pages/Landing.jsx';
 import Onboarding from './pages/Onboarding.jsx';
 import { Student, Lecturer } from './pages/Dashboards.jsx';
@@ -24,11 +25,11 @@ const Guard = ({ roles, allowOfflineReceipt, children }) => (
 );
 
 export default function App() {
-  const { user, needsOnboarding, ready, themeError } = useAuth();
+  const { user, profile, needsOnboarding, ready } = useAuth();
   return (
     <>
-      <MouseGlow />
-      {themeError && <p className="theme-load-warning" role="status">{themeError}</p>}
+      {ready && user && profile && <LocationSharingControl profile={profile} />}
+      {ready && user && profile && <PwaInstallAnalytics profile={profile} />}
       <Routes>
         <Route path="/" element={<Landing />} />
         <Route path="/privacy" element={<Legal page="privacy" />} />

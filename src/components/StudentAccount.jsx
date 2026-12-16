@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
+import PillSelect from './PillSelect.jsx';
 import { useAuth } from '../auth.jsx';
 import { sb } from '../supabase';
 
@@ -6,12 +7,11 @@ const CHANGE_LIMIT = 3;
 
 export default function StudentAccount() {
   const { profile, refresh } = useAuth();
-  const [schools, setSchools] = useState(null);
+  const [institution, setInstitution] = useState(null);
   const [units, setUnits] = useState(null);
   const [departments, setDepartments] = useState(null);
   const [programmes, setProgrammes] = useState(null);
   const [cohorts, setCohorts] = useState(null);
-  const [schoolId, setSchoolId] = useState(profile.school_id);
   const [academicUnitId, setAcademicUnitId] = useState(profile.academic_unit_id || '');
   const [departmentId, setDepartmentId] = useState(profile.department_id || '');
   const [programmeId, setProgrammeId] = useState(profile.programme_id || '');
@@ -30,14 +30,16 @@ export default function StudentAccount() {
   useEffect(() => {
     let active = true;
     Promise.all([
-      sb.from('schools').select('id,name,short_name,active').order('name'),
+      profile.school_id
+        ? sb.from('schools').select('id,name,short_name').eq('id', profile.school_id).maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
       sb.from('course_reps').select('id').eq('student_id', profile.id).limit(1),
     ]).then(([schoolResult, repResult]) => {
       if (!active) return;
       if (schoolResult.error || repResult.error) {
         setError('Could not load your account settings. Refresh the page and try again.');
       } else {
-        setSchools(schoolResult.data);
+        setInstitution(schoolResult.data);
         setHasRep((repResult.data || []).length > 0);
       }
       setLoading(false);
@@ -48,24 +50,23 @@ export default function StudentAccount() {
       }
     });
     return () => { active = false; };
-  }, [profile.id]);
+  }, [profile.id, profile.school_id]);
 
   useEffect(() => {
-    setSchoolId(profile.school_id);
     setAcademicUnitId(profile.academic_unit_id || '');
     setDepartmentId(profile.department_id || '');
     setProgrammeId(profile.programme_id || '');
     setCohortId(profile.cohort_id || '');
     setChanges(profile.academic_profile_changes || 0);
     setMatricNumber(profile.matric_number || '');
-  }, [profile.academic_profile_changes, profile.academic_unit_id, profile.cohort_id, profile.department_id, profile.matric_number, profile.programme_id, profile.school_id]);
+  }, [profile.academic_profile_changes, profile.academic_unit_id, profile.cohort_id, profile.department_id, profile.matric_number, profile.programme_id]);
 
   useEffect(() => {
     let active = true;
-    if (!schoolId) { setUnits([]); return () => { active = false; }; }
+    if (!profile.school_id) { setUnits([]); return () => { active = false; }; }
     setUnits(null);
     setDepartments(null);
-    sb.from('academic_units').select('id,name,unit_type').eq('school_id', schoolId).eq('active', true).order('name')
+    sb.from('academic_units').select('id,name,unit_type').eq('school_id', profile.school_id).eq('active', true).order('name')
       .then(({ data, error: queryError }) => {
         if (!active) return;
         if (queryError) {
@@ -80,7 +81,7 @@ export default function StudentAccount() {
         }
       });
     return () => { active = false; };
-  }, [schoolId]);
+  }, [profile.school_id]);
 
   useEffect(() => {
     let active = true;
@@ -145,12 +146,7 @@ export default function StudentAccount() {
     return () => { active = false; };
   }, [programmeId]);
 
-  const visibleSchools = useMemo(
-    () => (schools || []).filter((school) => school.active || school.id === profile.school_id),
-    [profile.school_id, schools],
-  );
-  const changed = schoolId !== profile.school_id
-    || (academicUnitId || null) !== (profile.academic_unit_id || null)
+  const changed = (academicUnitId || null) !== (profile.academic_unit_id || null)
     || (departmentId || null) !== (profile.department_id || null)
     || (programmeId || null) !== (profile.programme_id || null)
     || (cohortId || null) !== (profile.cohort_id || null);
@@ -163,7 +159,7 @@ export default function StudentAccount() {
     setBusy(true);
     try {
       const { error: saveError } = await sb.rpc('update_student_academic_profile', {
-        p_school_id: schoolId,
+        p_school_id: profile.school_id,
         p_academic_unit_id: academicUnitId,
         p_department_id: departmentId,
         p_programme_id: programmeId,
@@ -189,15 +185,20 @@ export default function StudentAccount() {
     event.preventDefault();
     setMatricError('');
     setMatricMessage('');
+    const identifier = matricNumber.trim();
+    if (!identifier) {
+      setMatricError('Enter your matric number or application number.');
+      return;
+    }
     setMatricBusy(true);
     try {
-      const { error: saveError } = await sb.rpc('update_my_matric_number', { p_matric_number: matricNumber });
+      const { error: saveError } = await sb.rpc('update_my_matric_number', { p_matric_number: identifier });
       if (saveError) throw saveError;
       const session = await refresh();
-      setMatricNumber(session?.profile?.matric_number || matricNumber.trim());
-      setMatricMessage('Your matric number has been saved.');
+      setMatricNumber(session?.profile?.matric_number || identifier);
+      setMatricMessage('Your student identifier has been saved.');
     } catch (saveError) {
-      setMatricError(saveError.message || 'Could not save your matric number. Try again.');
+      setMatricError(saveError.message || 'Could not save your student identifier. Try again.');
     } finally {
       setMatricBusy(false);
     }
@@ -206,7 +207,8 @@ export default function StudentAccount() {
   if (loading) return <p>Loading account settings...</p>;
 
   return (
-    <>
+    <div className="account-layout">
+    <div className="account-main-column">
     <section className="panel account-panel" aria-labelledby="account-title">
       <div className="account-heading">
         <div>
@@ -215,24 +217,21 @@ export default function StudentAccount() {
         </div>
         <span className="change-count">{changes} of {CHANGE_LIMIT} changes used</span>
       </div>
-      <p className="note">You can update your academic profile up to three times. Your payment history and receipts stay with your account.</p>
+      <p className="note">You can update your academic details up to three times. Your institution is fixed after onboarding; file a Support complaint for Super Admin review if it needs correcting. Your payment history and receipts stay with your account.</p>
       {hasRep && <p className="account-notice">You are a course rep. Ask your lecturer to remove that role before changing your academic profile so it stays aligned with your assigned course.</p>}
       <form className="account-form" onSubmit={save}>
         <label className="field">
           <span>Institution</span>
-          <select
+          <input
             className="input"
-            value={schoolId}
-            onChange={(event) => { setSchoolId(event.target.value); setAcademicUnitId(''); setDepartmentId(''); setProgrammeId(''); setCohortId(''); setMessage(''); }}
-            disabled={busy || limitReached || hasRep}
-            required
-          >
-            {visibleSchools.map((school) => <option key={school.id} value={school.id}>{school.name} ({school.short_name})</option>)}
-          </select>
+            value={institution ? `${institution.name} (${institution.short_name})` : profile.school_id ? 'Loading institution...' : 'No institution assigned'}
+            readOnly
+          />
+          <small className="note">Institution changes require a complaint through Support and Super Admin review.</small>
         </label>
         <label className="field">
           <span>Faculty or school</span>
-          <select
+          <PillSelect
             className="input"
             value={academicUnitId}
             onChange={(event) => { setAcademicUnitId(event.target.value); setDepartmentId(''); setProgrammeId(''); setCohortId(''); setMessage(''); }}
@@ -241,11 +240,11 @@ export default function StudentAccount() {
           >
             <option value="">{units === null ? 'Loading faculties and schools...' : units.length ? 'Select your faculty or school' : 'No faculties or schools listed'}</option>
             {(units || []).map((unit) => <option key={unit.id} value={unit.id}>{unit.unit_type === 'faculty' ? 'Faculty' : 'School'} · {unit.name}</option>)}
-          </select>
+          </PillSelect>
         </label>
         <label className="field">
           <span>Department</span>
-          <select
+          <PillSelect
             className="input"
             value={departmentId}
             onChange={(event) => { setDepartmentId(event.target.value); setProgrammeId(''); setCohortId(''); setMessage(''); }}
@@ -254,11 +253,11 @@ export default function StudentAccount() {
           >
             <option value="">{!academicUnitId ? 'Choose a faculty or school first' : departments === null ? 'Loading departments...' : departments.length ? 'Select a department' : 'No departments listed under this unit'}</option>
             {(departments || []).map((department) => <option key={department.id} value={department.id}>{department.name}</option>)}
-          </select>
+          </PillSelect>
         </label>
         <label className="field">
           <span>Programme</span>
-          <select
+          <PillSelect
             className="input"
             value={programmeId}
             onChange={(event) => { setProgrammeId(event.target.value); setCohortId(''); setMessage(''); }}
@@ -267,11 +266,11 @@ export default function StudentAccount() {
           >
             <option value="">{!departmentId ? 'Choose a department first' : programmes === null ? 'Loading programmes...' : programmes.length ? 'Select your programme' : 'No programmes listed'}</option>
             {(programmes || []).map((programme) => <option key={programme.id} value={programme.id}>{programme.name}</option>)}
-          </select>
+          </PillSelect>
         </label>
         <label className="field">
           <span>Class / cohort</span>
-          <select
+          <PillSelect
             className="input"
             value={cohortId}
             onChange={(event) => { setCohortId(event.target.value); setMessage(''); }}
@@ -280,9 +279,9 @@ export default function StudentAccount() {
           >
             <option value="">{!programmeId ? 'Choose a programme first' : cohorts === null ? 'Loading classes and cohorts...' : cohorts.length ? 'Select your class or cohort' : 'No classes or cohorts listed'}</option>
             {(cohorts || []).map((cohort) => <option key={cohort.id} value={cohort.id}>{cohort.name}</option>)}
-          </select>
+          </PillSelect>
         </label>
-        {limitReached && <p className="note">You have used all three changes. Contact support if your institution details need correcting.</p>}
+        {limitReached && <p className="note">You have used all three academic detail changes. For an institution correction, file a Support complaint for Super Admin review.</p>}
         {error && <p className="error" role="alert">{error}</p>}
         {message && <p className="ok" role="status">{message}</p>}
         <div>
@@ -296,24 +295,26 @@ export default function StudentAccount() {
       <div className="account-heading">
         <div>
           <p className="eyebrow">STUDENT IDENTIFICATION</p>
-          <h2 id="matric-title">Matric number</h2>
+          <h2 id="matric-title">Student identifier</h2>
         </div>
       </div>
-      <p className="note">Adding your matric number helps lecturers identify your payments. It is only shown with payments for items they own.</p>
+      <p className="note">Your matric or application number appears on your payment receipts and helps lecturers identify your payments.</p>
       <form className="account-form" onSubmit={saveMatricNumber}>
         <label className="field">
-          <span>Matric number (optional)</span>
-          <input className="input" value={matricNumber} onChange={(event) => { setMatricNumber(event.target.value); setMatricMessage(''); }} maxLength={64} autoComplete="off" disabled={matricBusy} />
+          <span>Matric number or application number</span>
+          <input className="input" placeholder="Enter your matric or application number" value={matricNumber} onChange={(event) => { setMatricNumber(event.target.value); setMatricMessage(''); }} maxLength={64} autoComplete="off" disabled={matricBusy} required />
+          <small className="note student-identifier-help">If you don't have a matric number, enter your application number.</small>
         </label>
         {matricError && <p className="error" role="alert">{matricError}</p>}
         {matricMessage && <p className="ok" role="status">{matricMessage}</p>}
         <div>
-          <button className="btn btn-primary" type="submit" disabled={matricBusy || matricNumber.trim() === (profile.matric_number || '')}>
-            {matricBusy ? 'Saving...' : 'Save matric number'}
+          <button className="btn btn-primary" type="submit" disabled={matricBusy || !matricNumber.trim() || matricNumber.trim() === (profile.matric_number || '')}>
+            {matricBusy ? 'Saving...' : 'Save identifier'}
           </button>
         </div>
       </form>
     </section>
-    </>
+    </div>
+    </div>
   );
 }

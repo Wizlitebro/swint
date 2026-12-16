@@ -1,8 +1,11 @@
-import { createContext, useContext, useEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useState } from 'react';
 import { sb } from './supabase';
-import { DEFAULT_THEME_ID, INSTITUTION_THEMES } from './lib/themes.ts';
 
-export const THEMES = INSTITUTION_THEMES;
+export const DEFAULT_THEME_ID = 'warm-gradient';
+export const THEMES = [
+  { id: 'warm-gradient', name: 'Warm Gradient', heading: 'Plus Jakarta Sans', body: 'Plus Jakarta Sans', colors: ['#AEB5C0', '#F3E9DC', '#EAC3A0'] },
+  { id: 'sky-blue', name: 'Sky Blue', heading: 'Fraunces', body: 'Plus Jakarta Sans', colors: ['#F8FAFC', '#0BA4DB', '#011B33'] },
+];
 
 export const DEFAULT_SITE_SETTINGS = {
   theme: DEFAULT_THEME_ID,
@@ -14,9 +17,8 @@ export const DEFAULT_SITE_SETTINGS = {
   whatsapp: '2348137981597',
   socials: { x: '', instagram: '', facebook: '', github: '' },
   banksEnabled: true,
-  dashboardReceiptBackground: true,
   illustrations: {
-    landing: '/illustrations/landing.png',
+    landing: '/images/swint-landing-mascot.webp',
     auth: '/illustrations/sign-in.png',
     registration: '/illustrations/registration.png',
     courseRepInvite: '/illustrations/course-rep-invite.png',
@@ -31,20 +33,12 @@ export const DEFAULT_SITE_SETTINGS = {
 const ThemeContext = createContext(null);
 
 function normalizeSettings(value) {
-  const legacyThemes = {
-    'classic-plum': DEFAULT_THEME_ID,
-    'modern-plum': DEFAULT_THEME_ID,
-    'ocean-blue': 'ui-royal-blue',
-    'sage-gold': 'fedpoly-emerald-gold',
-    'sunset-coral': 'crimson-heritage',
-    'night-violet': 'uniben-purple-gold',
-    monochrome: DEFAULT_THEME_ID,
-  };
-  const theme = legacyThemes[value?.theme] || value?.theme || DEFAULT_THEME_ID;
-  if (!THEMES.some((availableTheme) => availableTheme.id === theme)) {
-    throw new Error('The saved site theme is not one of the available themes.');
-  }
+  const savedTheme = value?.theme;
+  const savedSettings = { ...value };
+  delete savedSettings.dashboardReceiptBackground;
+  const theme = savedTheme === 'sky-blue' ? 'sky-blue' : DEFAULT_THEME_ID;
   const illustrations = { ...DEFAULT_SITE_SETTINGS.illustrations, ...(value.illustrations || {}) };
+  if (illustrations.landing === '/illustrations/landing.png') illustrations.landing = DEFAULT_SITE_SETTINGS.illustrations.landing;
   if (illustrations.landing === '/illustrations/mobile-pay.svg') illustrations.landing = DEFAULT_SITE_SETTINGS.illustrations.landing;
   if (illustrations.auth === '/illustrations/mobile-pay.svg') illustrations.auth = DEFAULT_SITE_SETTINGS.illustrations.auth;
   const faviconUrl = typeof value?.faviconUrl === 'string' && value.faviconUrl.trim()
@@ -55,18 +49,24 @@ function normalizeSettings(value) {
   }
   return {
     ...DEFAULT_SITE_SETTINGS,
-    ...value,
+    ...savedSettings,
     theme,
     faviconUrl,
     socials: { ...DEFAULT_SITE_SETTINGS.socials, ...(value.socials || {}) },
     illustrations,
     banks: Array.isArray(value.banks) ? value.banks : DEFAULT_SITE_SETTINGS.banks,
-    dashboardReceiptBackground: value?.dashboardReceiptBackground !== false,
   };
 }
 
 export function SiteSettingsProvider({ children }) {
-  const [settings, setSettings] = useState(DEFAULT_SITE_SETTINGS);
+  const [settings, setSettings] = useState(() => {
+    try {
+      const cached = localStorage.getItem('swint-site-theme');
+      return cached ? normalizeSettings({ ...DEFAULT_SITE_SETTINGS, theme: cached }) : DEFAULT_SITE_SETTINGS;
+    } catch {
+      return DEFAULT_SITE_SETTINGS;
+    }
+  });
   const [settingsReady, setSettingsReady] = useState(false);
   const [settingsError, setSettingsError] = useState('');
 
@@ -80,7 +80,13 @@ export function SiteSettingsProvider({ children }) {
           setSettingsError('Site settings could not be loaded. Apply migration 009 and refresh.');
         } else {
           try {
-            setSettings(normalizeSettings(data.value));
+            const saved = normalizeSettings(data.value);
+            setSettings(saved);
+            try {
+              localStorage.setItem('swint-site-theme', saved.theme);
+            } catch (themeError) {
+              console.error('Could not cache the site theme:', themeError);
+            }
             setSettingsError('');
           } catch (e) {
             console.error('Invalid saved site settings:', e);
@@ -98,7 +104,7 @@ export function SiteSettingsProvider({ children }) {
     return () => { active = false; };
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     document.documentElement.dataset.theme = settings.theme || DEFAULT_THEME_ID;
   }, [settings.theme]);
 
@@ -127,6 +133,12 @@ export function SiteSettingsProvider({ children }) {
     if (error) throw error;
     const saved = normalizeSettings(data.value);
     setSettings(saved);
+    try {
+      localStorage.setItem('swint-site-theme', saved.theme);
+    } catch (error) {
+      console.error('Could not cache the site theme:', error);
+    }
+    document.documentElement.dataset.theme = saved.theme || DEFAULT_THEME_ID;
     setSettingsError('');
     return saved;
   };

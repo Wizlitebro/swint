@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import PillSelect from './PillSelect.jsx';
 import { Bell, RefreshCw, Send, Trash2, X } from 'lucide-react';
 import { useAuth } from '../auth.jsx';
 import { sb } from '../supabase';
@@ -242,31 +243,31 @@ export default function AlertsBell() {
             <form className="global-alerts-form" onSubmit={publish}>
               <h3>Publish announcement</h3>
               <label className="field"><span>Audience</span>
-                <select className="input" value={form.scope} onChange={(event) => setForm({ ...form, scope: event.target.value })}>
+                <PillSelect className="input" value={form.scope} onChange={(event) => setForm({ ...form, scope: event.target.value })}>
                   {profile.role === 'super_admin' && <option value="all">All accounts</option>}
                   <option value="institution">An institution</option>
                   <option value="role">A role</option>
                   <option value="user">One account</option>
-                </select>
+                </PillSelect>
               </label>
               {profile.role === 'super_admin' && needsSchool && (
                 <label className="field"><span>Institution</span>
-                  <select className="input" value={form.target_school_id} onChange={(event) => setForm({ ...form, target_school_id: event.target.value })} required>
+                  <PillSelect className="input" value={form.target_school_id} onChange={(event) => setForm({ ...form, target_school_id: event.target.value })} required>
                     <option value="">Choose an institution</option>
                     {schools.map((school) => <option key={school.id} value={school.id}>{school.short_name} · {school.name}</option>)}
-                  </select>
+                  </PillSelect>
                 </label>
               )}
               {form.scope === 'role' && (
                 <label className="field"><span>Role</span>
-                  <select className="input" value={form.target_role} onChange={(event) => setForm({ ...form, target_role: event.target.value, target_school_id: event.target.value === 'super_admin' ? '' : form.target_school_id })}>
+                  <PillSelect className="input" value={form.target_role} onChange={(event) => setForm({ ...form, target_role: event.target.value, target_school_id: event.target.value === 'super_admin' ? '' : form.target_school_id })}>
                     {ROLES.filter((role) => profile.role === 'super_admin' || role !== 'super_admin').map((role) => <option key={role} value={role}>{role.replace('_', ' ')}</option>)}
-                  </select>
+                  </PillSelect>
                 </label>
               )}
-              {form.scope === 'user' && <label className="field"><span>Account email</span><input className="input" type="email" autoComplete="email" value={form.recipient_email} onChange={(event) => setForm({ ...form, recipient_email: event.target.value })} required /></label>}
-              <label className="field"><span>Title</span><input className="input" maxLength={100} value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} required /></label>
-              <label className="field"><span>Message ({form.body.length}/10,000 characters)</span><textarea className="input area" rows="5" maxLength={10000} value={form.body} onChange={(event) => setForm({ ...form, body: event.target.value })} required /></label>
+              {form.scope === 'user' && <label className="field"><span>Account email</span><input className="input" type="email" autoComplete="email" placeholder="name@example.com" value={form.recipient_email} onChange={(event) => setForm({ ...form, recipient_email: event.target.value })} required /></label>}
+              <label className="field"><span>Title</span><input className="input" placeholder="Announcement title" maxLength={100} value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} required /></label>
+              <label className="field"><span>Message ({form.body.length}/10,000 characters)</span><textarea className="input area" rows="5" maxLength={10000} placeholder="Write the announcement message" value={form.body} onChange={(event) => setForm({ ...form, body: event.target.value })} required /></label>
               <button type="submit" className="btn btn-primary btn-sm" disabled={busy || (profile.role === 'super_admin' && needsSchool && !form.target_school_id)}>
                 <Send size={15} aria-hidden="true" />{busy ? 'Publishing…' : 'Publish'}
               </button>

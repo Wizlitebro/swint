@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import PillSelect from './PillSelect.jsx';
 import { useAuth } from '../auth.jsx';
 import { sb } from '../supabase';
 import ConfirmDialog from './ConfirmDialog.jsx';
@@ -164,9 +165,9 @@ export default function LecturerAcademicDirectory() {
         loadUnits,
       )}>
         <input className="input" placeholder="Faculty or school name" value={unitName} onChange={(event) => setUnitName(event.target.value)} required />
-        <select className="input" aria-label="Unit type" value={unitType} onChange={(event) => setUnitType(event.target.value)}>
+        <PillSelect className="input" aria-label="Unit type" value={unitType} onChange={(event) => setUnitType(event.target.value)}>
           <option value="faculty">Faculty</option><option value="school">School</option>
-        </select>
+        </PillSelect>
         <button className="btn btn-primary" disabled={busy}>Add unit</button>
       </form>
       {!units.length ? <p className="empty">No faculties or schools have been added for this institution.</p> : (

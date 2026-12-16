@@ -7,10 +7,10 @@ const GUIDES = {
     { title: 'View receipts and QR codes', detail: 'Open Receipts to review completed payments and show a live QR code for verification.', target: 'Receipts', action: 'Open Receipts' },
     { title: 'Join your courses', detail: 'Join the courses that match your programme and class/cohort to see relevant items.', target: 'Courses', action: 'Open Courses' },
     { title: 'Check announcements', detail: 'Use the Alerts bell in the header to view platform announcements and account updates.', target: '__alerts__', action: 'Open Alerts' },
-    { title: 'Get human support and manage your account', detail: 'Use the floating Support button to open Support, or update your academic profile and matric number in Account.', target: 'Support', action: 'Open Support' },
+    { title: 'Manage your academic details and get support', detail: 'Update your academic details and matric or application number in Account. Institution changes after onboarding require a Support complaint for Super Admin review.', target: 'Support', action: 'Open Support' },
   ],
   lecturer: [
-    { title: 'Sign in and finish lecturer onboarding', detail: 'Complete your institution and academic profile. Add a profile photo, including a camera photo when available.', target: 'Account', action: 'Open Account' },
+    { title: 'Confirm your institution during onboarding', detail: 'Confirm your institution, faculty or school, and department before finishing onboarding. Later institution corrections must be submitted as a Support complaint for Super Admin review.', target: 'Account', action: 'Open Account' },
     { title: 'Review collections', detail: 'Dashboard shows collection trends and activity for your items.', target: 'Dashboard', action: 'Open Dashboard' },
     { title: 'Set up courses and payment items', detail: 'Add courses for your programme and cohort, then publish payment items for those courses.', target: 'Courses', action: 'Open Courses' },
     { title: 'Verify student QR codes', detail: 'Use Verify / Scan to scan a student’s live payment QR code or paste its link.', target: 'Verify / Scan', action: 'Open Verify / Scan' },

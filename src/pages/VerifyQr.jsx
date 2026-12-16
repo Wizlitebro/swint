@@ -2,49 +2,49 @@ import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import Logo from '../components/Logo.jsx';
 import { naira } from '../components/DashShell.jsx';
-import { applyInstitutionTheme } from '../lib/themes.ts';
 import CaptureProtection from '../components/CaptureProtection.jsx';
 import PaymentProviderLogo from '../components/PaymentProviderLogo.jsx';
-import { BadgeCheck, CircleAlert, ShieldCheck } from 'lucide-react';
+import { BadgeCheck, Check, CircleAlert, Copy, ShieldCheck } from 'lucide-react';
 
 export default function VerifyQr() {
   const t = useSearchParams()[0].get('t');
   const [r, setR] = useState(null);
+  const [transactionCopied, setTransactionCopied] = useState(false);
   useEffect(() => {
-    const root = document.documentElement;
-    const previousTheme = root.dataset.theme;
-    const themeProperties = ['--color-primary', '--color-primary-fg', '--color-accent', '--color-accent-fg'];
-    const previousProperties = Object.fromEntries(themeProperties.map((property) => [property, root.style.getPropertyValue(property)]));
     let active = true;
     fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/verify-qr`, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: import.meta.env.VITE_SUPABASE_ANON_KEY }, body: JSON.stringify({ token: t }) })
       .then((x) => x.json()).then((data) => {
         if (!active) return;
         setR(data);
-        if (data.valid && data.receipt?.item?.institution) applyInstitutionTheme(data.receipt.item.institution);
       }).catch(() => {
         if (active) setR({ valid: false, reason: "Could not reach Swint'. Check your connection." });
       });
     return () => {
       active = false;
-      if (previousTheme) root.dataset.theme = previousTheme;
-      else delete root.dataset.theme;
-      for (const property of themeProperties) {
-        if (previousProperties[property]) root.style.setProperty(property, previousProperties[property]);
-        else root.style.removeProperty(property);
-      }
     };
   }, [t]);
-  const academicPath = [
+  const academicParts = [
     r?.receipt?.item?.programme?.department?.school?.short_name || r?.receipt?.item?.programme?.department?.school?.name,
     r?.receipt?.item?.programme?.department?.academic_unit?.name,
     r?.receipt?.item?.programme?.department?.name,
     r?.receipt?.item?.programme?.name,
     r?.receipt?.item?.cohort?.name,
-  ].filter(Boolean).join(' · ');
+  ].filter(Boolean);
   const receipt = r?.receipt;
   const institution = receipt?.item?.institution;
+  const itemImage = receipt?.item?.image_urls?.[0];
+  const copyTransaction = async () => {
+    if (!receipt?.tx_code) return;
+    try {
+      await navigator.clipboard.writeText(receipt.tx_code);
+      setTransactionCopied(true);
+      window.setTimeout(() => setTransactionCopied(false), 1800);
+    } catch (error) {
+      console.error('Could not copy transaction reference:', error);
+    }
+  };
   return (
-    <CaptureProtection label={receipt?.payer_name || 'Swint payment verification'} className="receipt-capture-protected">
+    <CaptureProtection label={receipt?.payer_name || "Swint' payment verification"} className="receipt-capture-protected">
       <main className="receipt-page receipt-verification-page">
         <div className="wrap receipt-page-inner">
           <header className="page-top"><Logo /><Link to="/" className="btn btn-ghost btn-sm">Back to home</Link></header>
@@ -55,7 +55,7 @@ export default function VerifyQr() {
               </div>
               <div className="receipt-seal-copy">
                 <h2>{!r ? 'Checking receipt' : r.valid ? 'Receipt verified' : 'Verification unavailable'}</h2>
-                <p className="receipt-status">{!r ? 'Confirming this payment with Swint' : r.valid ? 'Payment confirmed · Verified by Swint' : 'This payment could not be verified'}</p>
+                <p className="receipt-status">{!r ? "Confirming this payment with Swint'" : r.valid ? "Payment confirmed · Verified by Swint'" : 'This payment could not be verified'}</p>
               </div>
             </div>
           </header>
@@ -71,7 +71,7 @@ export default function VerifyQr() {
                   </div>
                   <div className="receipt-verification-unavailable-copy">
                     <h3>Payment not verified</h3>
-                    <p className="receipt-verification-error" role="alert">{r.reason || 'Swint could not verify this payment. Ask the student to refresh their receipt and try again.'}</p>
+                    <p className="receipt-verification-error" role="alert">{r.reason || "Swint' could not verify this payment. Ask the student to refresh their receipt and try again."}</p>
                   </div>
                   <div className="receipt-divider" />
                   <div className="receipt-rows">
@@ -98,35 +98,55 @@ export default function VerifyQr() {
                     <span className="receipt-status-badge">Verified</span>
                   </div>
                   <div className="receipt-item">
-                    <div className="receipt-item-image"><BadgeCheck size={23} aria-hidden="true" /></div>
+                    <div className="receipt-item-image">
+                      {itemImage
+                        ? <img src={itemImage} alt={`${receipt.item?.title || 'Payment item'} thumbnail`} />
+                        : <BadgeCheck size={23} aria-hidden="true" />}
+                    </div>
                     <div className="item-details">
                       <div className="item-title">{receipt.item?.title}</div>
-                      <div className="item-subtitle">{institution?.name || institution?.short_name || 'Swint institution'}</div>
+                      <div className="item-subtitle">{institution?.name || institution?.short_name || "Swint' institution"}</div>
                     </div>
-                    <div className="item-amount">{naira(receipt.total_kobo)}</div>
+                    <div className="item-amount" style={{ color: 'rgb(var(--receipt-amount-color))', WebkitTextFillColor: 'rgb(var(--receipt-amount-color))' }}>{naira(receipt.total_kobo)}</div>
                   </div>
                   <div className="receipt-divider" />
                   <div className="receipt-rows">
                     <div className="receipt-row"><span className="row-label">Paid by</span><span className="row-value">{receipt.payer_name}</span></div>
                     {receipt.item?.payee_name && <div className="receipt-row"><span className="row-label">Paid to</span><span className="row-value">{receipt.item.payee_name}</span></div>}
                     {receipt.item?.course && <div className="receipt-row"><span className="row-label">Course / lecturer</span><span className="row-value">{receipt.item.course.code}: {receipt.item.course.title}{receipt.item.course.lecturer_name ? ` · ${receipt.item.course.lecturer_name}` : ''}</span></div>}
-                    {academicPath && <div className="receipt-row receipt-row--academic"><span className="row-label">Academic group</span><span className="row-value">{academicPath}</span></div>}
+                    {academicParts.length > 0 && <div className="receipt-row receipt-row--academic"><span className="row-label">Academic group</span><div className="row-value academic-group-list">{academicParts.map((part, index) => <span className="academic-group-item" key={`${index}-${part}`}>{part}</span>)}</div></div>}
                     {receipt.provider && <div className="receipt-row"><span className="row-label">Method</span><span className="row-value receipt-provider-value"><PaymentProviderLogo provider={receipt.provider} /></span></div>}
                     {receipt.paid_at && <div className="receipt-row"><span className="row-label">Date</span><span className="row-value">{new Date(receipt.paid_at).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' })}</span></div>}
-                    {receipt.tx_code && <div className="receipt-row"><span className="row-label">Transaction ID</span><span className="row-value mono">{receipt.tx_code}</span></div>}
+                    {receipt.tx_code && (
+                      <div className="receipt-row">
+                        <span className="row-label">Transaction ID</span>
+                        <span className="row-value copy-value">
+                          <span className="mono">{receipt.tx_code}</span>
+                          <button
+                            className={`copy-reference-button${transactionCopied ? ' is-copied' : ''}`}
+                            type="button"
+                            onClick={copyTransaction}
+                            aria-label={transactionCopied ? 'Transaction reference copied' : 'Copy transaction reference'}
+                            title={transactionCopied ? 'Copied' : 'Copy transaction reference'}
+                          >
+                            {transactionCopied ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
+                          </button>
+                        </span>
+                      </div>
+                    )}
                   </div>
-                  <div className="receipt-total-row"><span className="total-label">Verified amount</span><span className="total-amount">{naira(receipt.total_kobo)}</span></div>
+                  <div className="receipt-total-row"><span className="total-label">Verified amount</span><span className="total-amount" style={{ color: 'rgb(var(--receipt-amount-color))', WebkitTextFillColor: 'rgb(var(--receipt-amount-color))' }}>{naira(receipt.total_kobo)}</span></div>
                 </div>
                 <aside className="receipt-verification-seal">
                   <BadgeCheck size={42} aria-hidden="true" />
                   <b>Verified payment</b>
-                  <span>This transaction was confirmed by Swint.</span>
+                  <span>This transaction was confirmed by Swint'.</span>
                 </aside>
               </div>
             </article>
           )}
         </div>
-        <p className="receipt-back-link"><Link to="/">Back to Swint</Link></p>
+        <p className="receipt-back-link"><Link to="/">Back to Swint'</Link></p>
       </main>
     </CaptureProtection>
   );

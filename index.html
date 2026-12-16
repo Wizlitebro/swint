@@ -3,9 +3,40 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#F8FAFC" />
+  <script>
+    try {
+      const cachedInstitutionTheme = localStorage.getItem('swint-active-institution-theme');
+      if (cachedInstitutionTheme) {
+        const institutionTheme = JSON.parse(cachedInstitutionTheme);
+        const themeId = institutionTheme.theme_id || institutionTheme.themeId || 'academic-prestige';
+        document.documentElement.dataset.theme = themeId === 'custom' ? 'academic-prestige' : themeId;
+        if (themeId === 'custom') {
+          const primary = institutionTheme.primary_hex || institutionTheme.primaryHex;
+          const accent = institutionTheme.accent_hex || institutionTheme.accentHex;
+          if (/^#[0-9A-Fa-f]{6}$/.test(primary || '') && /^#[0-9A-Fa-f]{6}$/.test(accent || '')) {
+            const channels = (hex) => hex.slice(1).match(/.{2}/g).map((part) => parseInt(part, 16)).join(' ');
+            document.documentElement.style.setProperty('--color-primary', channels(primary));
+            document.documentElement.style.setProperty('--color-accent', channels(accent));
+          }
+        }
+      } else {
+        const cachedSiteTheme = localStorage.getItem('swint-site-theme');
+        if (cachedSiteTheme) document.documentElement.dataset.theme = cachedSiteTheme;
+      }
+      const savedMode = localStorage.getItem('swint-color-mode');
+      const mode = ['light', 'dark', 'system'].includes(savedMode) ? savedMode : 'light';
+      const systemMode = window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      document.documentElement.dataset.colorMode = mode === 'system' ? systemMode : mode;
+      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', mode === 'system' ? (systemMode === 'dark' ? '#0B0F17' : '#F8FAFC') : (mode === 'dark' ? '#0B0F17' : '#F8FAFC'));
+    } catch (error) {
+      console.error('Could not restore the appearance preference:', error);
+      document.documentElement.dataset.colorMode = 'light';
+      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#F8FAFC');
+    }
+  </script>
   <meta name="description" content="Swint' helps students pay campus dues to the right lecturer or course rep and keep a verified receipt." />
   <link rel="canonical" href="https://swint-2027.web.app/" />
-  <meta name="theme-color" content="#184c30" />
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <title>Swint' | Pay school dues with proof</title>

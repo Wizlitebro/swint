@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import PillSelect from '../components/PillSelect.jsx';
 import { signOut } from 'firebase/auth';
 import { auth } from '../firebase';
 import { invokeFunction, sb } from '../supabase';
@@ -6,10 +7,9 @@ import { naira } from '../components/DashShell.jsx';
 import { CollectionBars } from '../components/Charts.jsx';
 import { DEFAULT_SITE_SETTINGS, THEMES, useSiteSettings } from '../siteSettings.jsx';
 import FilePicker from '../components/FilePicker.jsx';
-import InstitutionThemePicker from '../components/InstitutionThemePicker.jsx';
 import InstitutionAdminInvites from '../components/InstitutionAdminInvites.jsx';
-import { DEFAULT_THEME_ID, themeConfig } from '../lib/themes.ts';
 import SupportInbox from '../components/SupportInbox.jsx';
+import LocationSharingMenuItem from '../components/LocationSharingMenuItem.jsx';
 import { useAuth } from '../auth.jsx';
 import Logo from '../components/Logo.jsx';
 import { downloadCsv } from '../lib/csv.js';
@@ -21,11 +21,12 @@ import PaymentProviderLogo from '../components/PaymentProviderLogo.jsx';
 import NairaIcon from '../components/NairaIcon.jsx';
 import PortalAccountFooter from '../components/PortalAccountFooter.jsx';
 import PortalAccountDetails from '../components/PortalAccountDetails.jsx';
+import AdminChangeToast from '../components/AdminChangeToast.jsx';
 import {
   Activity, Archive, BarChart3, Bell, BookOpen, Building2, CalendarDays,
   CheckCircle2, Clock3, CreditCard, Download, ExternalLink, Landmark,
   LayoutDashboard, Menu, MessageSquare, Network, Percent, RefreshCw, Search, Settings,
-  ShieldAlert, ShieldCheck, UserCheck, Users, Wallet, X,
+  ShieldAlert, ShieldCheck, Smartphone, UserCheck, Users, Wallet, X,
 } from 'lucide-react';
 
 const rpc = async (name, args) => { const { data, error } = await sb.rpc(name, args); if (error) throw error; return data; };
@@ -229,10 +230,10 @@ function Overview() {
     <div className="admin-overview">
       <div className="admin-overview-toolbar">
         <label className="field"><span>Institution</span>
-          <select className="input" value={schoolId} onChange={(event) => setSchoolId(event.target.value)}>
+          <PillSelect className="input" value={schoolId} onChange={(event) => setSchoolId(event.target.value)}>
             <option value="all">All institutions</option>
             {schools.map((school) => <option key={school.id} value={school.id}>{school.short_name} · {school.name}</option>)}
-          </select>
+          </PillSelect>
         </label>
         <div className="admin-range-toggle" role="group" aria-label="Collection chart range">
           {[7, 30, 90].map((range) => (
@@ -302,14 +303,14 @@ function Overview() {
         </div>
         <div className="admin-table-toolbar">
           <label className="admin-search"><Search size={16} aria-hidden="true" /><input className="input" type="search" placeholder="Search student ID, transaction or item" aria-label="Search payments by student ID, transaction or item" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
-          <select className="input" aria-label="Filter payments by item" value={itemId} onChange={(event) => setItemId(event.target.value)}>
+          <PillSelect className="input" aria-label="Filter payments by item" value={itemId} onChange={(event) => setItemId(event.target.value)}>
             <option value="all">All items</option>
             {items.map(([id, title]) => <option key={id} value={id}>{title}</option>)}
-          </select>
-          <select className="input" aria-label="Filter payments by status" value={status} onChange={(event) => setStatus(event.target.value)}>
+          </PillSelect>
+          <PillSelect className="input" aria-label="Filter payments by status" value={status} onChange={(event) => setStatus(event.target.value)}>
             <option value="all">All statuses</option>
             {['success', 'pending', 'initiated', 'failed'].map((value) => <option key={value} value={value}>{value[0].toUpperCase() + value.slice(1)}</option>)}
-          </select>
+          </PillSelect>
           <button type="button" className="btn btn-primary btn-sm" onClick={exportPayments} disabled={!filteredActivity.length}>
             <Download size={15} aria-hidden="true" />Export CSV
           </button>
@@ -350,7 +351,7 @@ function PlatformAnalytics() {
       if (loadError) throw loadError;
       setData(result);
     } catch (loadError) {
-      setError(`Could not load active-user analytics: ${loadError.message}`);
+      setError(`Could not load platform analytics: ${loadError.message}`);
     } finally {
       setLoading(false);
     }
@@ -365,20 +366,55 @@ function PlatformAnalytics() {
   }, [load]);
 
   if (!data && loading) return <p role="status">Loading platform activity…</p>;
+  if (!data) {
+    return (
+      <div className="platform-analytics">
+        {error && <p className="error" role="alert">{error}</p>}
+        <button type="button" className="btn btn-ghost btn-sm" onClick={load} disabled={loading}>
+          <RefreshCw size={15} aria-hidden="true" />{loading ? 'Refreshing…' : 'Try again'}
+        </button>
+      </div>
+    );
+  }
   return (
     <div className="platform-analytics">
       {error && <p className="error" role="alert">{error}</p>}
       <section className="platform-analytics-summary">
-        <div><Activity size={20} aria-hidden="true" /><span>Active in the last 5 minutes</span><b>{Number(data?.active_total || 0).toLocaleString('en-NG')}</b></div>
+        <div className="platform-analytics-metric"><Activity size={20} aria-hidden="true" /><span>Active now <small>(last 5 minutes)</small></span><b>{Number(data?.active_total || 0).toLocaleString('en-NG')}</b></div>
+        <div className="platform-analytics-metric"><Users size={20} aria-hidden="true" /><span>Total registered users</span><b>{Number(data?.registered_total || 0).toLocaleString('en-NG')}</b></div>
+        <div className="platform-analytics-metric"><Download size={20} aria-hidden="true" /><span>Total downloads</span><b>{Number(data?.downloads_total || 0).toLocaleString('en-NG')}</b></div>
+        <div className="platform-analytics-metric"><Smartphone size={20} aria-hidden="true" /><span>PWA installs</span><b>{Number(data?.pwa_installs_total || 0).toLocaleString('en-NG')}</b></div>
         <button type="button" className="btn btn-ghost btn-sm" onClick={load} disabled={loading}><RefreshCw size={15} aria-hidden="true" />{loading ? 'Refreshing…' : 'Refresh'}</button>
       </section>
-      <p className="note">Activity is based on signed-in sessions, refreshed every minute. Geographic breakdown uses the institution’s saved state; no precise location is collected.</p>
+      <p className="note">Active users are based on signed-in sessions in the last 5 minutes. Registered users excludes disabled accounts. Downloads count in-platform CSV exports. PWA installs are deduplicated per browser installation and include supported install events or standalone launches; native app-store installs require a separate store integration. Shared locations are optional, rounded to roughly 10 km, and shown only as aggregate counts to Super Admins.</p>
       <div className="platform-analytics-grid">
+        <AnalyticsGroup title="Downloads by device" rows={(data?.downloads_by_device || []).map((row) => ({ label: row.device, count: row.downloads }))} />
+        <AnalyticsGroup title="PWA installs by device" rows={(data?.pwa_installs_by_device || []).map((row) => ({ label: row.device, count: row.installs }))} />
         <AnalyticsGroup title="By user role" rows={(data?.by_role || []).map((row) => ({ label: row.role.replace('_', ' '), count: row.active }))} />
         <AnalyticsGroup title="By institution" rows={(data?.by_institution || []).map((row) => ({ label: row.institution, count: row.active }))} />
         <AnalyticsGroup title="By region" rows={(data?.by_region || []).map((row) => ({ label: row.region, count: row.active }))} />
+        <LocationAnalytics rows={data?.by_location || []} />
       </div>
     </div>
+  );
+}
+
+function LocationAnalytics({ rows }) {
+  return (
+    <section className="panel platform-analytics-group">
+      <h2>Approximate active locations</h2>
+      {!rows.length ? <Empty>No active users have opted to share a location.</Empty> : (
+        <ul>{rows.map((row) => {
+          const label = `${Number(row.latitude).toFixed(1)}, ${Number(row.longitude).toFixed(1)}`;
+          return (
+            <li key={label}>
+              <a href={`https://maps.google.com/?q=${row.latitude},${row.longitude}`} target="_blank" rel="noreferrer">Approx. area {label}</a>
+              <b>{Number(row.active).toLocaleString('en-NG')}</b>
+            </li>
+          );
+        })}</ul>
+      )}
+    </section>
   );
 }
 
@@ -394,17 +430,16 @@ function AnalyticsGroup({ title, rows }) {
 }
 
 function Schools() {
-  const blank = { name: '', short_name: '', state: '', themeId: DEFAULT_THEME_ID, primaryHex: '#132A46', accentHex: '#E3A845' };
-  const [rows, setRows] = useState(null); const [f, setF] = useState(blank); const [themeEdits, setThemeEdits] = useState({});
+  const blank = { name: '', short_name: '', state: '' };
+  const [rows, setRows] = useState(null); const [f, setF] = useState(blank);
   const [err, setErr] = useState(''); const [message, setMessage] = useState('');
   const load = useCallback(async () => {
     const data = await rpc('admin_schools_stats');
-    setRows(data);
-    setThemeEdits(Object.fromEntries(data.map((school) => [school.id, {
-      themeId: school.theme_id || DEFAULT_THEME_ID,
-      primaryHex: school.primary_hex || '#132A46',
-      accentHex: school.accent_hex || '#E3A845',
-    }])));
+    const { data: landingRows } = await sb.from('schools')
+      .select('id,landing_featured,landing_logo_url,landing_logo_alt,landing_sort_order');
+    const landingById = Object.fromEntries((landingRows || []).map((school) => [school.id, school]));
+    const merged = (data || []).map((school) => ({ ...school, ...(landingById[school.id] || {}) }));
+    setRows(merged);
   }, []);
   useEffect(() => { load(); }, [load]);
   const add = async (e) => {
@@ -414,11 +449,10 @@ function Schools() {
         name: f.name.trim(),
         short_name: f.short_name.trim().toUpperCase(),
         state: f.state.trim() || null,
-        ...themeConfig(f.themeId, f.primaryHex, f.accentHex),
       });
       if (error) throw error;
       setF(blank);
-      setMessage('Institution added with its selected theme.');
+      setMessage('Institution added.');
       await load();
     } catch (error) {
       setErr(error.code === '23505' ? 'An institution with this name already exists.' : `Could not add the institution: ${error.message}`);
@@ -430,53 +464,117 @@ function Schools() {
     if (error) setErr(`Could not update institution access: ${error.message}`);
     else await load();
   };
-  const saveTheme = async (school) => {
-    setErr(''); setMessage('');
-    try {
-      const config = themeConfig(
-        themeEdits[school.id]?.themeId || DEFAULT_THEME_ID,
-        themeEdits[school.id]?.primaryHex || '#132A46',
-        themeEdits[school.id]?.accentHex || '#E3A845',
-      );
-      const { error } = await sb.from('schools').update(config).eq('id', school.id);
-      if (error) throw error;
-      setMessage(`${school.name}'s institutional theme was saved.`);
-      await load();
-    } catch (error) {
-      setErr(`Could not save ${school.name}'s theme: ${error.message}`);
-    }
-  };
   return (
-    <>
-      <form onSubmit={add} className="stack">
-        <div className="inline-form">
+    <div className="admin-schools-layout">
+      <form onSubmit={add} className="stack admin-school-create">
+        <div className="inline-form admin-school-create-form">
           <input className="input" placeholder="Institution name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} required />
           <input className="input" placeholder="Short name, e.g. UNIZIK" value={f.short_name} onChange={(e) => setF({ ...f, short_name: e.target.value })} required />
           <input className="input" placeholder="State" value={f.state} onChange={(e) => setF({ ...f, state: e.target.value })} />
           <button className="btn btn-primary">Add institution</button>
         </div>
-        <details className="panel institution-theme-form">
-          <summary className="institution-theme-toggle">Institution registration theme</summary>
-          <p className="note">Students and lecturers at this institution will see this identity after sign-in.</p>
-          <InstitutionThemePicker value={f} onChange={(theme) => setF({ ...f, ...theme })} />
-        </details>
       </form>
       {err && <p className="error" role="alert">{err}</p>}
       {message && <p className="ok" role="status">{message}</p>}
-      {!rows ? <p>Loading...</p> : <Table head={['Institution', 'Students', 'Lecturers', 'Payers', 'Payments', 'Collected', 'Open for signup', 'Theme settings']}>
+      {!rows ? <p>Loading...</p> : <Table className="admin-schools-table" head={['Institution', 'Students', 'Lecturers', 'Payers', 'Payments', 'Collected', 'Open for signup']}>
         {rows.map((s) => (<tr key={s.id}><td><b>{s.short_name}</b><br /><small>{s.name}</small></td><td>{s.students}</td><td>{s.lecturers}</td><td>{s.payers}</td><td>{s.payments}</td><td className="currency">{naira(s.volume_kobo)}</td>
-          <td><button className={'btn btn-sm ' + (s.active ? 'btn-primary' : 'btn-ghost')} onClick={() => toggle(s)}>{s.active ? 'Open' : 'Closed'}</button></td>
-          <td><details><summary className="theme-settings-summary">Configure theme</summary>
-            <div className="school-theme-settings">
-              {themeEdits[s.id] && <InstitutionThemePicker
-                value={themeEdits[s.id]}
-                onChange={(theme) => setThemeEdits({ ...themeEdits, [s.id]: theme })}
-              />}
-              <button className="btn btn-primary btn-sm" type="button" onClick={() => saveTheme(s)}>Save institution theme</button>
-            </div>
-          </details></td></tr>))}
+          <td><button className={'btn btn-sm ' + (s.active ? 'btn-primary' : 'btn-ghost')} onClick={() => toggle(s)}>{s.active ? 'Open' : 'Closed'}</button></td></tr>))}
       </Table>}
-    </>
+    </div>
+  );
+}
+
+function InstitutionBranding() {
+  const [rows, setRows] = useState(null);
+  const [edits, setEdits] = useState({});
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+
+  const load = useCallback(async () => {
+    const { data, error: loadError } = await sb.from('schools')
+      .select('id,name,short_name,landing_featured,landing_logo_url,landing_logo_alt,landing_sort_order,landing_logo_source,landing_logo_path')
+      .eq('active', true)
+      .order('name');
+    if (loadError) { setError(`Could not load institution branding: ${loadError.message}`); return; }
+    setRows(data || []);
+    setEdits(Object.fromEntries((data || []).map((school) => [school.id, {
+      landingFeatured: Boolean(school.landing_featured),
+      landingLogoSource: school.landing_logo_source || 'code',
+      landingLogoUrl: school.landing_logo_url || '',
+      landingLogoPath: school.landing_logo_path || '',
+      landingLogoAlt: school.landing_logo_alt || school.name,
+      landingSortOrder: String(school.landing_sort_order || 0),
+    }])));
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  const save = async (school) => {
+    setError('');
+    setMessage('');
+    const edit = edits[school.id];
+    if (!edit) return;
+    const logoUrl = String(edit.landingLogoUrl || '').trim();
+    if (edit.landingLogoSource === 'url' && logoUrl && !/^https:\/\/[^\s]+$/i.test(logoUrl)) {
+      setError('Logo URL must use HTTPS.');
+      return;
+    }
+    if (edit.landingLogoSource === 'code' && edit.landingLogoPath && !/^\/institution-logos\/[^\s]+$/i.test(edit.landingLogoPath)) {
+      setError('Code logo path must start with /institution-logos/');
+      return;
+    }
+    try {
+      const { error: saveError } = await sb.from('schools').update({
+        landing_featured: edit.landingFeatured,
+        landing_logo_source: edit.landingLogoSource,
+        landing_logo_url: logoUrl || null,
+        landing_logo_path: edit.landingLogoSource === 'code' ? (edit.landingLogoPath || null) : (edit.landingLogoPath || null),
+        landing_logo_alt: String(edit.landingLogoAlt || school.name).trim() || school.name,
+        landing_sort_order: Math.max(0, parseInt(edit.landingSortOrder || '0', 10) || 0),
+      }).eq('id', school.id);
+      if (saveError) throw saveError;
+      setMessage(`${school.name}'s landing settings were saved.`);
+      await load();
+    } catch (saveError) {
+      setError(`Could not save ${school.name}'s landing settings: ${saveError.message}`);
+    }
+  };
+
+  return (
+    <div className="stack">
+      <div className="admin-section-heading"><div><span className="eyebrow">INSTITUTION BRANDING</span><h2>Institution landing branding</h2></div></div>
+      <p className="note">Manage institution logos and their public landing-page ticker entries. The global site theme is shared by every account.</p>
+      {error && <p className="error" role="alert">{error}</p>}
+      {message && <p className="ok" role="status">{message}</p>}
+      {!rows ? <p role="status">Loading institution branding…</p> : rows.length === 0 ? <Empty>No active institutions found.</Empty> : (
+        <div className="institution-branding-grid">
+          {rows.map((school) => {
+            const edit = edits[school.id];
+            if (!edit) return null;
+            return (
+              <section className="panel institution-branding-card" key={school.id}>
+                <div className="account-heading"><div><p className="eyebrow">{school.short_name}</p><h2>{school.name}</h2></div></div>
+                <div className="institution-logo-settings">
+                  <label className="switch-row">
+                    <span><b>Show on landing ticker</b><small>Feature this institution on the public institution row</small></span>
+                    <button type="button" role="switch" aria-checked={edit.landingFeatured} className={'fee-toggle' + (edit.landingFeatured ? ' on' : '')} onClick={() => setEdits({ ...edits, [school.id]: { ...edit, landingFeatured: !edit.landingFeatured } })}><span className="knob" /></button>
+                  </label>
+                  <label className="field"><span>Logo source</span><PillSelect className="input" value={edit.landingLogoSource} onChange={(event) => setEdits({ ...edits, [school.id]: { ...edit, landingLogoSource: event.target.value } })}><option value="code">Code / bundled image</option><option value="url">Official HTTPS URL</option></PillSelect></label>
+                  {edit.landingLogoSource === 'url' ? (
+                    <label className="field"><span>Official HTTPS logo URL</span><input className="input" type="url" placeholder="https://school.edu/logo.svg" value={edit.landingLogoUrl} onChange={(event) => setEdits({ ...edits, [school.id]: { ...edit, landingLogoUrl: event.target.value } })} /></label>
+                  ) : (
+                    <label className="field"><span>Code logo path</span><input className="input" placeholder="/institution-logos/uniuyo.svg" value={edit.landingLogoPath} onChange={(event) => setEdits({ ...edits, [school.id]: { ...edit, landingLogoPath: event.target.value } })} /></label>
+                  )}
+                  <label className="field"><span>Logo alt text</span><input className="input" placeholder="Describe the logo for screen readers" value={edit.landingLogoAlt} onChange={(event) => setEdits({ ...edits, [school.id]: { ...edit, landingLogoAlt: event.target.value } })} /></label>
+                  <label className="field"><span>Ticker order</span><input className="input" type="number" min="0" step="1" placeholder="e.g. 1" value={edit.landingSortOrder} onChange={(event) => setEdits({ ...edits, [school.id]: { ...edit, landingSortOrder: event.target.value } })} /></label>
+                </div>
+                <button className="btn btn-primary" type="button" onClick={() => save(school)}>Save landing settings</button>
+              </section>
+            );
+          })}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -701,21 +799,21 @@ export function AcademicDirectory({ fixedSchoolId = '' }) {
   return (
     <section className="panel academic-directory">
       <h2>{fixedSchoolId ? 'Academic directory' : 'Institution academic directory'}</h2>
-      <p className="note">Maintain Institution → Faculty or School → Department → Programme → Class/Cohort. Students select their programme and cohort; lecturers select the target cohort when publishing a course. Use names such as “ND II · 2026/27” for a cohort. Entries marked “Test Starter” are editable examples and must be checked against the institution’s real catalogue before production use.</p>
+      <p className="note">Maintain Institution → Faculty or School → Department → Programme → Class/Cohort. Students select their programme and cohort; lecturers select the target cohort when publishing a course. Use names such as “ND II · 2026/27” for a cohort.</p>
       {error && <p className="error" role="alert">{error}</p>}
       {message && <p className="ok" role="status">{message}</p>}
       {!schools.length ? <Empty>Add an active institution in Schools before creating its academic directory.</Empty> : (
         <>
           {!fixedSchoolId && <label className="field"><span>Institution</span>
-            <select className="input" value={schoolId} onChange={(event) => { setError(''); setMessage(''); setSchoolId(event.target.value); setUnitId(''); setDepartmentId(''); setProgrammeId(''); }}>
+            <PillSelect className="input" value={schoolId} onChange={(event) => { setError(''); setMessage(''); setSchoolId(event.target.value); setUnitId(''); setDepartmentId(''); setProgrammeId(''); }}>
               {schools.map((school) => <option key={school.id} value={school.id}>{school.short_name} — {school.name}</option>)}
-            </select>
+            </PillSelect>
           </label>}
           <form className="inline-form academic-directory-form" onSubmit={addUnit}>
             <input className="input" placeholder="Faculty or school name" value={unitForm.name} onChange={(event) => setUnitForm({ ...unitForm, name: event.target.value })} required />
-            <select className="input" aria-label="Unit type" value={unitForm.unit_type} onChange={(event) => setUnitForm({ ...unitForm, unit_type: event.target.value })}>
+            <PillSelect className="input" aria-label="Unit type" value={unitForm.unit_type} onChange={(event) => setUnitForm({ ...unitForm, unit_type: event.target.value })}>
               <option value="faculty">Faculty</option><option value="school">School</option>
-            </select>
+            </PillSelect>
             <button className="btn btn-primary" disabled={busy || !schoolId}>Add unit</button>
           </form>
           {units === null ? <p role="status">Loading faculties and schools...</p> : units.length === 0 ? <Empty>No faculties or schools have been added for this institution.</Empty> : (
@@ -790,23 +888,37 @@ function Payments() {
   const settle = async (id) => { await rpc('mark_held_settled', { p_payee: id }); setConfirm(''); load(); };
   const FLAG = { amount_mismatch: 'Amount did not match', duplicate_payment_needs_refund: 'Paid twice, refund needed' };
   return (
-    <>
-      <h2>Flagged payments</h2>
-      {flagged.length === 0 ? <Empty>Nothing flagged.</Empty> : <Table head={['Transaction', 'Reason', 'Method', 'Amount', 'Payer ID']}>{flagged.map((p) => <tr key={p.tx_code}><td className="mono">{p.tx_code}</td><td>{FLAG[p.flag] || p.flag}</td><td><PaymentProviderLogo provider={p.provider} className="payment-provider-logo--compact" /></td><td className="currency">{naira(p.total_kobo)}</td><td className="mono">{p.payer_id}</td></tr>)}</Table>}
-      <h2>OPay money waiting to be paid out</h2>
-      {held.length === 0 ? <Empty>Nothing waiting.</Empty> : <Table head={['Collector ID', 'Payments', 'You owe them', '']}>{held.map((h) => (
-        <tr key={h.payee_id}><td className="mono">{h.payee_id}</td><td>{h.payments}</td><td><b className="currency">{naira(h.owed_kobo)}</b></td>
-          <td>{confirm === h.payee_id ? <><button className="btn btn-primary btn-sm" onClick={() => settle(h.payee_id)}>Yes, I paid them</button> <button className="linkbtn" onClick={() => setConfirm('')}>Cancel</button></> : <button className="btn btn-ghost btn-sm" onClick={() => setConfirm(h.payee_id)}>Mark as paid out</button>}</td></tr>))}</Table>}
-      <h2>Latest payments</h2>
-      {log === null ? <p>Loading...</p> : log.length === 0 ? <Empty>No payments yet.</Empty> : <Table head={['Transaction', 'Paid', 'Payer ID', 'Paid to (ID)', 'Method', 'Amount', 'Fee', 'Seconds on page']}>{log.map((p) => (
-        <tr key={p.tx_code}><td className="mono">{p.tx_code}</td><td>{when(p.paid_at)}</td><td className="mono">{p.payer_id}</td><td className="mono">{p.payee_id}</td><td><PaymentProviderLogo provider={p.provider} className="payment-provider-logo--compact" /></td><td className="currency">{naira(p.total_kobo)}</td><td className="currency">{naira(p.fee_kobo)}</td><td>{p.seconds_on_gateway ?? '-'}</td></tr>))}</Table>}
-    </>
+    <div className="admin-payments-page">
+      <section className="admin-payment-section">
+        <h2>Flagged payments</h2>
+        {flagged.length === 0 ? <Empty>Nothing flagged.</Empty> : <Table head={['Transaction', 'Reason', 'Method', 'Amount', 'Payer ID']}>{flagged.map((p) => <tr key={p.tx_code}><td className="mono">{p.tx_code}</td><td>{FLAG[p.flag] || p.flag}</td><td><PaymentProviderLogo provider={p.provider} className="payment-provider-logo--compact" /></td><td className="currency">{naira(p.total_kobo)}</td><td className="mono">{p.payer_id}</td></tr>)}</Table>}
+      </section>
+      <section className="admin-payment-section">
+        <h2>OPay money waiting to be paid out</h2>
+        {held.length === 0 ? <Empty>Nothing waiting.</Empty> : <Table head={['Collector ID', 'Payments', 'You owe them', '']}>{held.map((h) => (
+          <tr key={h.payee_id}><td className="mono">{h.payee_id}</td><td>{h.payments}</td><td><b className="currency">{naira(h.owed_kobo)}</b></td>
+            <td>{confirm === h.payee_id ? <><button className="btn btn-primary btn-sm" onClick={() => settle(h.payee_id)}>Yes, I paid them</button> <button className="linkbtn" onClick={() => setConfirm('')}>Cancel</button></> : <button className="btn btn-ghost btn-sm" onClick={() => setConfirm(h.payee_id)}>Mark as paid out</button>}</td></tr>))}</Table>}
+      </section>
+      <section className="admin-payment-section admin-payment-section-latest">
+        <h2>Latest payments</h2>
+        {log === null ? <p>Loading...</p> : log.length === 0 ? <Empty>No payments yet.</Empty> : <Table head={['Transaction', 'Paid', 'Payer ID', 'Paid to (ID)', 'Method', 'Amount', 'Fee', 'Seconds on page']}>{log.map((p) => (
+          <tr key={p.tx_code}><td className="mono">{p.tx_code}</td><td>{when(p.paid_at)}</td><td className="mono">{p.payer_id}</td><td className="mono">{p.payee_id}</td><td><PaymentProviderLogo provider={p.provider} className="payment-provider-logo--compact" /></td><td className="currency">{naira(p.total_kobo)}</td><td className="currency">{naira(p.fee_kobo)}</td><td>{p.seconds_on_gateway ?? '-'}</td></tr>))}</Table>}
+      </section>
+    </div>
   );
 }
 
 function Fees() {
-  const [fee, setFee] = useState(null); const [pct, setPct] = useState(''); const [msg, setMsg] = useState('');
-  useEffect(() => { sb.from('platform_settings').select('value').eq('key', 'fee').single().then(({ data }) => { setFee(data.value); setPct(String(data.value.percent_bps / 100)); }); }, []);
+  const [fee, setFee] = useState(null); const [flatFee, setFlatFee] = useState('50'); const [freeSales, setFreeSales] = useState('100'); const [pct, setPct] = useState('0.1'); const [msg, setMsg] = useState('');
+  useEffect(() => {
+    sb.from('platform_settings').select('value').eq('key', 'fee').single().then(({ data }) => {
+      const value = data?.value || { enabled: true, mode: 'flat', bearer: 'payee', percent_bps: 10, flat_fee_kobo: 5000, free_successful_sales: 100 };
+      setFee(value);
+      setFlatFee(String((value.flat_fee_kobo || 5000) / 100));
+      setFreeSales(String(value.free_successful_sales || 100));
+      setPct(String((value.percent_bps || 10) / 100));
+    });
+  }, []);
   const save = async (next, note) => {
     setMsg('');
     const { error } = await sb.from('platform_settings').update({ value: next, updated_at: new Date().toISOString() }).eq('key', 'fee');
@@ -814,17 +926,78 @@ function Fees() {
   };
   if (!fee) return <p>Loading...</p>;
   const bps = Math.round(parseFloat(pct || '0') * 100);
+  const flatMode = (fee.mode || 'flat') === 'flat';
+  const estimatedFeeKobo = !fee.enabled ? 0 : flatMode
+    ? Math.round(parseFloat(flatFee || '50') * 100)
+    : Math.round((10000 * 100 * bps) / 10000);
+  const studentPaysFee = fee.enabled && !flatMode && fee.bearer === 'payer';
+  const studentTotalKobo = 10000 * 100 + (studentPaysFee ? estimatedFeeKobo : 0);
+  const feeTiming = !fee.enabled ? 'No fee while switched off'
+    : flatMode ? `After ${freeSales} free successful sales`
+      : 'On each successful payment';
   return (
-    <div className="panel feebox">
-      <div className="switch-row"><div><h3>Swint' fee</h3><p>{fee.enabled ? `Charging ${fee.percent_bps / 100}% on every payment.` : 'Switched off. Students are not charged a Swint\' fee.'}</p></div>
-        <button role="switch" aria-checked={fee.enabled} className={'fee-toggle' + (fee.enabled ? ' on' : '')} onClick={() => save({ ...fee, enabled: !fee.enabled }, fee.enabled ? 'Fee switched off for new payments.' : 'Fee switched on for new payments.')}><span className="knob" /><span className="sr">Charge the Swint' fee</span></button></div>
-      <div className="form-grid">
-        <label className="field"><span>Fee rate (%)</span><input className="input" type="number" min="0" max="5" step="0.1" value={pct} onChange={(e) => setPct(e.target.value)} /></label>
-        <label className="field"><span>Who pays the fee</span><select className="input" value={fee.bearer} onChange={(e) => setFee({ ...fee, bearer: e.target.value })}><option value="payer">The student, on top of the price</option><option value="payee">The collector, taken from what they receive</option></select></label>
+    <div className="admin-fee-page">
+      <section className="admin-fee-overview">
+        <div>
+          <p className="admin-overline">PLATFORM REVENUE</p>
+          <h2>Swint' fee &amp; pricing</h2>
+          <p>Set the transaction fee, choose who covers it, and preview how it affects a payment.</p>
+        </div>
+        <div className="admin-fee-control">
+          <div>
+            <span className={`admin-fee-state ${fee.enabled ? 'is-enabled' : 'is-disabled'}`}>{fee.enabled ? 'Enabled' : 'Paused'}</span>
+            <p>{fee.enabled ? 'Applies to new payments' : 'No fee is charged on new payments'}</p>
+          </div>
+          <button role="switch" aria-checked={fee.enabled} className={'fee-toggle' + (fee.enabled ? ' on' : '')} onClick={() => save({ ...fee, enabled: !fee.enabled }, fee.enabled ? 'Fee switched off for new payments.' : 'Fee switched on for new payments.')}><span className="knob" /><span className="sr">Charge the Swint' fee</span></button>
+        </div>
+      </section>
+
+      <div className="admin-fee-layout">
+        <section className="admin-fee-card admin-fee-config">
+          <header className="admin-fee-card-heading">
+            <div><p className="admin-overline">CONFIGURATION</p><h3>Pricing rules</h3></div>
+            <span>Changes affect payments started after saving</span>
+          </header>
+          <div className="form-grid admin-fee-fields">
+            <label className="field"><span>Pricing model</span><PillSelect className="input" value={fee.mode || 'flat'} onChange={(e) => setFee({ ...fee, mode: e.target.value, bearer: 'payee' })}><option value="flat">₦50 after pilot (recommended)</option><option value="percentage">Fallback: 0.1% percentage</option></PillSelect></label>
+            {flatMode
+              ? <>
+                  <label className="field"><span>Fee per successful sale (₦)</span><input className="input" type="number" min="1" max="500" step="1" placeholder="e.g. 50" value={flatFee} onChange={(e) => setFlatFee(e.target.value)} /></label>
+                  <label className="field"><span>Free successful sales per collector</span><input className="input" type="number" min="0" max="10000" step="1" placeholder="e.g. 5" value={freeSales} onChange={(e) => setFreeSales(e.target.value)} /></label>
+                </>
+              : <>
+                  <label className="field"><span>Fallback fee rate (%)</span><input className="input" type="number" min="0" max="5" step="0.1" placeholder="e.g. 0.1" value={pct} onChange={(e) => setPct(e.target.value)} /></label>
+                  <label className="field"><span>Who pays the fee</span><PillSelect className="input" value={fee.bearer || 'payee'} onChange={(e) => setFee({ ...fee, bearer: e.target.value })}><option value="payer">The student, on top of the price</option><option value="payee">The collector, taken from what they receive</option></PillSelect></label>
+                </>}
+          </div>
+          <p className="admin-fee-explanation">{flatMode
+            ? <>Launch model: students still pay the item price. After each collector's {freeSales} free successful sales, Swint' charges <span className="currency">{naira(estimatedFeeKobo)}</span> per successful sale and deducts it from the collector's settlement.</>
+            : <>Fallback model: on a ₦10,000 item the fee is <span className="currency">{naira(estimatedFeeKobo)}</span>. A new rate applies to payments started from now on.</>}</p>
+          <div className="cta admin-fee-actions">
+            {flatMode
+              ? <button className="btn btn-primary" onClick={() => save({ ...fee, mode: 'flat', bearer: 'payee', flat_fee_kobo: Math.round(parseFloat(flatFee || '50') * 100), free_successful_sales: Math.max(0, parseInt(freeSales || '100', 10)) }, 'Flat fee pilot settings saved.')}>Save launch pricing</button>
+              : <button className="btn btn-primary" onClick={() => save({ ...fee, mode: 'percentage', percent_bps: bps, bearer: fee.bearer || 'payee' }, 'Fallback percentage settings saved.')}>Save fallback pricing</button>}
+            <button className="btn btn-ghost" onClick={() => save({ enabled: true, mode: 'percentage', percent_bps: 10, bearer: 'payee', flat_fee_kobo: 5000, free_successful_sales: 100 }, 'Restored the current 0.1% fallback model.')}>Restore fallback</button>
+          </div>
+          {msg && <p className="ok admin-fee-message" role="status">{msg}</p>}
+        </section>
+
+        <aside className="admin-fee-card admin-fee-preview">
+          <p className="admin-overline">LIVE PREVIEW</p>
+          <h3>On a ₦10,000 item</h3>
+          <div className="admin-fee-preview-total">
+            <span>Student pays</span>
+            <b>{naira(studentTotalKobo)}</b>
+            <small>{studentPaysFee ? 'Fee added at checkout' : 'Fee does not increase the item price'}</small>
+          </div>
+          <dl className="admin-fee-summary">
+            <div><dt>Swint' fee</dt><dd>{naira(estimatedFeeKobo)}</dd></div>
+            <div><dt>Fee covered by</dt><dd>{!fee.enabled ? 'No one' : studentPaysFee ? 'Student' : 'Collector'}</dd></div>
+            <div><dt>Applies</dt><dd>{feeTiming}</dd></div>
+          </dl>
+          <p className="admin-fee-preview-note">Illustrative only. Actual fees follow the saved pricing rule and successful-sale count.</p>
+        </aside>
       </div>
-      <p className="note">Example: on a ₦10,000 item the fee is <span className="currency">{naira(Math.round((10000 * 100 * bps) / 10000))}</span>. A new rate applies to payments started from now on. Past payments keep the fee they were charged.</p>
-      <div><button className="btn btn-primary" onClick={() => save({ ...fee, percent_bps: bps }, 'Fee settings saved.')}>Save rate and payer</button></div>
-      {msg && <p className="ok" role="status">{msg}</p>}
     </div>
   );
 }
@@ -863,25 +1036,62 @@ function PaymentMethods() {
   };
 
   return (
-    <div className="panel feebox">
-      <div className="switch-row">
+    <div className="admin-payment-methods">
+      <section className="admin-payment-overview">
         <div>
-          <h3>Paystack</h3>
-          <p>Available for new payments. Paystack subaccounts route each payment to the selected collector.</p>
+          <p className="admin-overline">CHECKOUT CONFIGURATION</p>
+          <h2>Payment provider availability</h2>
+          <p>Choose which payment methods students can use for new checkouts.</p>
         </div>
-        <PaymentProviderLogo provider="paystack" />
-      </div>
-      <div className="switch-row">
-        <div>
-          <h3>OPay</h3>
-          <p>{settings?.opay_enabled ? 'Enabled for new payment checkouts.' : 'Disabled for new payment checkouts.'} Existing attempts and callbacks can still settle.</p>
+        <div className="admin-payment-count" aria-live="polite">
+          <span>Available providers</span>
+          <b>{settings ? `${1 + Number(settings.opay_enabled)} / 2` : '—'}</b>
+          <small>{settings ? 'of 2 supported methods' : 'Waiting for settings'}</small>
         </div>
-        <button type="button" role="switch" aria-label="Enable OPay payments" aria-checked={settings?.opay_enabled === true}
-          className={'fee-toggle' + (settings?.opay_enabled ? ' on' : '')} onClick={toggleOpay} disabled={busy || !settings}>
-          <span className="knob" />
-        </button>
+      </section>
+
+      <div className="admin-payment-provider-grid">
+        <article className="admin-payment-provider admin-payment-provider--paystack">
+          <header className="admin-payment-provider-header">
+            <PaymentProviderLogo provider="paystack" />
+            <span className="admin-payment-status is-enabled"><i />Available</span>
+          </header>
+          <div className="admin-payment-provider-intro">
+            <p className="admin-overline">PRIMARY CHECKOUT</p>
+            <h3>Paystack</h3>
+            <p>Available for new payments. Paystack subaccounts route each payment to the selected collector.</p>
+          </div>
+          <dl className="admin-payment-details">
+            <div><dt>Availability</dt><dd>On for new checkouts</dd></div>
+            <div><dt>Payment routing</dt><dd>Selected collector's subaccount</dd></div>
+          </dl>
+        </article>
+
+        <article className="admin-payment-provider admin-payment-provider--opay">
+          <header className="admin-payment-provider-header">
+            <PaymentProviderLogo provider="opay" />
+            <span className={`admin-payment-status ${settings ? settings.opay_enabled ? 'is-enabled' : 'is-paused' : 'is-loading'}`}><i />{settings ? settings.opay_enabled ? 'Enabled' : 'Paused' : 'Loading'}</span>
+          </header>
+          <div className="admin-payment-provider-intro">
+            <p className="admin-overline">OPTIONAL CHECKOUT</p>
+            <h3>OPay</h3>
+            <p>{settings?.opay_enabled ? 'Students can choose OPay for new payment checkouts.' : 'OPay is unavailable for new checkouts while paused.'}</p>
+          </div>
+          <div className="admin-payment-toggle-row">
+            <div><b>Allow new OPay checkouts</b><small>Existing attempts and callbacks can still settle.</small></div>
+            <button type="button" role="switch" aria-label="Enable OPay payments" aria-checked={settings?.opay_enabled === true}
+              className={'fee-toggle' + (settings?.opay_enabled ? ' on' : '')} onClick={toggleOpay} disabled={busy || !settings}>
+              <span className="knob" />
+            </button>
+          </div>
+          <p className="admin-payment-toggle-hint">Turning OPay off prevents students from starting new OPay checkouts, including for items that previously accepted it.</p>
+        </article>
       </div>
-      <p className="note">Turning OPay off prevents students from starting OPay checkouts, even for items that previously accepted it. You can turn it back on here at any time.</p>
+
+      <section className="admin-payment-notice">
+        <CheckCircle2 size={20} aria-hidden="true" />
+        <div><b>Changes apply to new payment attempts.</b><p>Turning OPay off does not cancel checkouts already started or stop callbacks from settling existing payments.</p></div>
+      </section>
       {error && <p className="error" role="alert">{error}</p>}
       {message && <p className="ok" role="status">{message}</p>}
     </div>
@@ -1042,7 +1252,7 @@ function SiteSettings() {
       const next = { ...form, faviconUrl: DEFAULT_SITE_SETTINGS.faviconUrl };
       await saveSettings(next);
       setForm(next);
-      setMessage('The default Swint favicon has been restored.');
+      setMessage("The default Swint' favicon has been restored.");
     } catch (resetError) {
       setError(`Could not restore the default favicon: ${resetError.message}`);
     } finally {
@@ -1151,17 +1361,18 @@ function SiteSettings() {
         <p className="note">Changes apply to every visitor. Payment secrets stay in Supabase Edge Function secrets and are never editable here.</p>
         {(settingsError || !settingsReady) && <p className={settingsError ? 'error' : 'note'} role={settingsError ? 'alert' : 'status'}>{settingsError || 'Loading saved site settings...'}</p>}
         <form className="stack site-settings-form" onSubmit={save}>
-          <label className="field"><span>Site theme</span>
-            <select className="input" value={form.theme} onChange={(event) => setForm({ ...form, theme: event.target.value })}>
+          <label className="field"><span>Global site theme</span>
+            <PillSelect className="input" value={form.theme} onChange={(event) => setForm({ ...form, theme: event.target.value })}>
               {THEMES.map((theme) => <option key={theme.id} value={theme.id}>{theme.name} — {theme.heading} / {theme.body}</option>)}
-            </select>
+            </PillSelect>
+            <small className="note">Applies to the public landing page and every user account.</small>
             <span className="theme-swatches" aria-label="Theme color preview">
               {THEMES.find((theme) => theme.id === form.theme)?.colors.map((color) => <i key={color} style={{ backgroundColor: color }} />)}
             </span>
           </label>
-          <label className="field"><span>Landing headline</span><input className="input" value={form.heroTitle} maxLength={140} onChange={(event) => setForm({ ...form, heroTitle: event.target.value })} required /></label>
-          <label className="field"><span>Landing introduction</span><textarea className="input area" rows="3" value={form.heroLead} maxLength={360} onChange={(event) => setForm({ ...form, heroLead: event.target.value })} required /></label>
-          <label className="field"><span>Footer description</span><textarea className="input area" rows="2" value={form.footerBlurb} maxLength={240} onChange={(event) => setForm({ ...form, footerBlurb: event.target.value })} required /></label>
+          <label className="field"><span>Landing headline</span><input className="input" placeholder="Write the main page headline" value={form.heroTitle} maxLength={140} onChange={(event) => setForm({ ...form, heroTitle: event.target.value })} required /></label>
+          <label className="field"><span>Landing introduction</span><textarea className="input area" rows="3" placeholder="Introduce the platform to visitors" value={form.heroLead} maxLength={360} onChange={(event) => setForm({ ...form, heroLead: event.target.value })} required /></label>
+          <label className="field"><span>Footer description</span><textarea className="input area" rows="2" placeholder="Add a short description for the footer" value={form.footerBlurb} maxLength={240} onChange={(event) => setForm({ ...form, footerBlurb: event.target.value })} required /></label>
           <div className="field">
             <span>Seasonal site favicon</span>
             <img className="admin-favicon-preview" src={form.faviconUrl} alt="Current site favicon" />
@@ -1199,18 +1410,16 @@ function SiteSettings() {
             ))}
           </div>
           <div className="form-grid">
-            <label className="field"><span>Public support email</span><input className="input" type="email" value={form.supportEmail} onChange={(event) => setForm({ ...form, supportEmail: event.target.value })} /></label>
-            <label className="field"><span>WhatsApp number (with country code)</span><input className="input" type="tel" value={form.whatsapp} onChange={(event) => setForm({ ...form, whatsapp: event.target.value })} /></label>
+            <label className="field"><span>Public support email</span><input className="input" type="email" placeholder="support@example.com" value={form.supportEmail} onChange={(event) => setForm({ ...form, supportEmail: event.target.value })} /></label>
+            <label className="field"><span>WhatsApp number (with country code)</span><input className="input" type="tel" placeholder="e.g. +234 801 234 5678" value={form.whatsapp} onChange={(event) => setForm({ ...form, whatsapp: event.target.value })} /></label>
           </div>
           <div className="form-grid">
             {['x', 'instagram', 'facebook', 'github'].map((platform) => (
               <label className="field" key={platform}><span>{platform} profile URL</span><input className="input" type="url" placeholder="Leave blank until the account is ready" value={form.socials[platform]} onChange={(event) => updateSocial(platform, event.target.value)} /></label>
             ))}
           </div>
-          <label className="field"><span>Marquee brands and logos (one name per line)</span><textarea className="input area" rows="4" value={bankText} onChange={(event) => setBankText(event.target.value)} /><small className="note">The same lineup appears on both rows; the second row moves in the opposite direction. Repeated names are removed when saved.</small></label>
+          <label className="field"><span>Marquee brands and logos (one name per line)</span><textarea className="input area" rows="4" placeholder={'One brand per line, e.g. Paystack'} value={bankText} onChange={(event) => setBankText(event.target.value)} /><small className="note">The same lineup appears on both rows; the second row moves in the opposite direction. Repeated names are removed when saved.</small></label>
           <label className="checks"><input type="checkbox" checked={form.banksEnabled} onChange={(event) => setForm({ ...form, banksEnabled: event.target.checked })} /><span>Show the two moving bank and partner-brand rows</span></label>
-          <label className="checks"><input type="checkbox" checked={form.dashboardReceiptBackground} onChange={(event) => setForm({ ...form, dashboardReceiptBackground: event.target.checked })} /><span>Use the receipt background on all dashboards</span></label>
-          <small className="note">Applies to student, lecturer and Super Admin dashboards. Save site settings to apply the change.</small>
           {error && <p className="error" role="alert">{error}</p>}
           {message && <p className="ok" role="status">{message}</p>}
           <button className="btn btn-primary" disabled={saving || !settingsReady}>{saving ? 'Saving...' : 'Save site settings'}</button>
@@ -1221,11 +1430,11 @@ function SiteSettings() {
         <h2>Campus testimonials</h2>
         <p className="note">Add real quotes only. New entries stay unpublished until you choose to publish them.</p>
         <form className="stack testimonial-admin-form" onSubmit={addTestimonial}>
-          <label className="field"><span>Quote</span><textarea className="input area" rows="3" value={story.quote} maxLength={800} onChange={(event) => setStory({ ...story, quote: event.target.value })} required /></label>
+          <label className="field"><span>Quote</span><textarea className="input area" rows="3" placeholder="Enter the approved testimonial quote" value={story.quote} maxLength={800} onChange={(event) => setStory({ ...story, quote: event.target.value })} required /></label>
           <div className="form-grid">
-            <label className="field"><span>Name to display</span><input className="input" value={story.display_name} maxLength={100} onChange={(event) => setStory({ ...story, display_name: event.target.value })} required /></label>
-            <label className="field"><span>Role</span><input className="input" value={story.role} maxLength={100} onChange={(event) => setStory({ ...story, role: event.target.value })} required /></label>
-            <label className="field wide"><span>Institution</span><input className="input" value={story.institution} maxLength={160} onChange={(event) => setStory({ ...story, institution: event.target.value })} required /></label>
+            <label className="field"><span>Name to display</span><input className="input" placeholder="Enter their display name" value={story.display_name} maxLength={100} onChange={(event) => setStory({ ...story, display_name: event.target.value })} required /></label>
+            <label className="field"><span>Role</span><input className="input" placeholder="e.g. Student" value={story.role} maxLength={100} onChange={(event) => setStory({ ...story, role: event.target.value })} required /></label>
+            <label className="field wide"><span>Institution</span><input className="input" placeholder="Enter their institution" value={story.institution} maxLength={160} onChange={(event) => setStory({ ...story, institution: event.target.value })} required /></label>
           </div>
           <label className="checks"><input type="checkbox" checked={story.consent_confirmed} onChange={(event) => setStory({ ...story, consent_confirmed: event.target.checked })} /><span>I have permission to publish this quote with the name and details above.</span></label>
           <button className="btn btn-primary" type="submit">Add testimonial draft</button>
@@ -1252,22 +1461,16 @@ function SiteSettings() {
 
 function UserManagement() {
   const [people, setPeople] = useState(null);
-  const [schools, setSchools] = useState([]);
-  const [schoolChoices, setSchoolChoices] = useState({});
-  const [archiveChoices, setArchiveChoices] = useState({});
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState('');
 
   const load = useCallback(async () => {
     setError('');
-    const [peopleResult, schoolResult] = await Promise.all([
-      sb.from('profiles').select('id,full_name,email,role,approved,disabled_at,school_id,school:schools(short_name,name)')
-        .in('role', ['student', 'lecturer']).order('full_name'),
-      sb.from('schools').select('id,short_name,name').eq('active', true).order('short_name'),
-    ]);
-    if (peopleResult.error || schoolResult.error) {
-      const loadError = peopleResult.error || schoolResult.error;
+    const peopleResult = await sb.from('profiles').select('id,full_name,email,role,approved,disabled_at,school_id,school:schools(short_name,name)')
+      .in('role', ['student', 'lecturer']).order('full_name');
+    if (peopleResult.error) {
+      const loadError = peopleResult.error;
       console.error('Could not load account administration:', loadError);
       setError(`Could not load accounts: ${loadError.message}`);
       setPeople([]);
@@ -1275,8 +1478,6 @@ function UserManagement() {
     }
     const rows = peopleResult.data || [];
     setPeople(rows);
-    setSchools(schoolResult.data || []);
-    setSchoolChoices(Object.fromEntries(rows.filter((row) => row.role === 'lecturer').map((row) => [row.id, row.school_id])));
   }, []);
 
   useEffect(() => { load(); }, [load]);
@@ -1297,33 +1498,9 @@ function UserManagement() {
     }
   };
 
-  const moveLecturer = async (person) => {
-    const schoolId = schoolChoices[person.id];
-    if (!schoolId || schoolId === person.school_id) {
-      setError('Choose a different institution before transferring this lecturer.');
-      return;
-    }
-    setBusy(person.id);
-    setError('');
-    setMessage('');
-    try {
-      await rpc('admin_change_lecturer_school', {
-        p_profile_id: person.id,
-        p_school_id: schoolId,
-        p_archive_items: Boolean(archiveChoices[person.id]),
-      });
-      setMessage(`${person.full_name}'s institution was updated. Their faculty/school and department were cleared; ask them to select the correct entries in Account. ${archiveChoices[person.id] ? 'Their unarchived items were archived.' : 'Their existing items remain active at the previous institution.'}`);
-      await load();
-    } catch (actionError) {
-      setError(`Could not change the lecturer's institution: ${actionError.message}`);
-    } finally {
-      setBusy('');
-    }
-  };
-
   const permanentlyDeleteAccount = async (person) => {
     const confirmed = window.confirm(
-      `Permanently remove ${person.full_name} (${person.email}) and their linked Swint courses, items, payout details, and payment history from Supabase? This cannot be undone. Delete their Firebase Authentication account separately before continuing.`,
+      `Permanently remove ${person.full_name} (${person.email}) and their linked Swint' courses, items, payout details, and payment history from Supabase? This cannot be undone. Delete their Firebase Authentication account separately before continuing.`,
     );
     if (!confirmed) return;
     setError('');
@@ -1331,7 +1508,7 @@ function UserManagement() {
     setBusy(person.id);
     try {
       await invokeFunction('admin-delete-account', { profile_id: person.id });
-      setMessage(`${person.full_name}'s profile and linked Swint data were permanently deleted from Supabase. Firebase Authentication is managed separately.`);
+      setMessage(`${person.full_name}'s profile and linked Swint' data were permanently deleted from Supabase. Firebase Authentication is managed separately.`);
       await load();
     } catch (deleteError) {
       try {
@@ -1348,25 +1525,16 @@ function UserManagement() {
   return (
     <section className="panel">
       <h2>Student and lecturer accounts</h2>
-      <p className="note">Disabling blocks new sessions while retaining data. Permanent deletion removes the Supabase profile, payout details, linked courses, items, photos, and Swint payment records. Delete the user's Firebase Authentication account separately. Deletion is blocked while payments are pending or flagged, or an OPay payout is unpaid. It does not reverse payments or erase records held by payment providers.</p>
+      <p className="note">Institution changes for students and lecturers are handled from an open complaint in Support. Disabling blocks new sessions while retaining data. Permanent deletion removes the Supabase profile, payout details, linked courses, items, photos, and Swint' payment records. Delete the user's Firebase Authentication account separately. Deletion is blocked while payments are pending or flagged, or an OPay payout is unpaid. It does not reverse payments or erase records held by payment providers.</p>
       {error && <p className="error" role="alert">{error}</p>}
       {message && <p className="ok" role="status">{message}</p>}
       {people === null ? <p role="status">Loading accounts...</p> : people.length === 0 ? <Empty>No student or lecturer accounts were found.</Empty> : (
-        <Table className="people-management-table" head={['Person', 'Institution', 'Access', 'Lecturer institution management', 'Permanent deletion']}>
+        <Table className="people-management-table" head={['Person', 'Institution', 'Access', 'Permanent deletion']}>
           {people.map((person) => (
             <tr key={person.id}>
               <td data-label="Person"><div><b>{person.full_name}</b><br /><small>{person.email}</small><br /><small>{person.role}{person.role === 'lecturer' && !person.approved ? ' · awaiting approval' : ''}</small></div></td>
               <td data-label="Institution"><div>{person.school?.short_name || 'No institution'}<br /><small>{person.school?.name}</small></div></td>
               <td data-label="Access"><button className={`btn btn-sm ${person.disabled_at ? 'btn-ghost' : 'btn-primary'} people-action-button`} disabled={busy === person.id} onClick={() => toggleAccount(person)}>{person.disabled_at ? 'Enable access' : 'Disable access'}</button></td>
-              <td data-label="Lecturer institution management">{person.role !== 'lecturer' ? '—' : (
-                <div className="stack">
-                  <select className="input" aria-label={`Institution for ${person.full_name}`} value={schoolChoices[person.id] || ''} onChange={(event) => setSchoolChoices({ ...schoolChoices, [person.id]: event.target.value })}>
-                    {schools.map((school) => <option key={school.id} value={school.id}>{school.short_name} — {school.name}</option>)}
-                  </select>
-                  <label className="checks"><input type="checkbox" checked={Boolean(archiveChoices[person.id])} onChange={(event) => setArchiveChoices({ ...archiveChoices, [person.id]: event.target.checked })} /><span>Archive their active items at the old institution</span></label>
-                  <button className="btn btn-ghost btn-sm" disabled={busy === person.id || !schoolChoices[person.id] || schoolChoices[person.id] === person.school_id} onClick={() => moveLecturer(person)}>Update institution</button>
-                </div>
-              )}</td>
               <td data-label="Permanent deletion"><button className="btn btn-ghost btn-sm danger-button people-action-button" disabled={Boolean(busy)} onClick={() => permanentlyDeleteAccount(person)}>{busy === person.id ? 'Deleting...' : 'Permanently delete'}</button></td>
             </tr>
           ))}
@@ -1506,9 +1674,9 @@ function ArchivedItems() {
           <h3>Confirm permanent deletion</h3>
           <p>This cannot be undone. An item with payment history cannot be deleted.</p>
           <div className="delete-steps">
-            <label><span>1. Enter the exact item title: <b>{confirmItem.title}</b></span><input className="input" value={answers.title} onChange={(event) => setAnswers({ ...answers, title: event.target.value })} required /></label>
-            <label><span>2. Enter the item's ID: <b className="mono">{confirmItem.id}</b></span><input className="input mono" value={answers.id} onChange={(event) => setAnswers({ ...answers, id: event.target.value })} required /></label>
-            <label><span>3. Type DELETE PERMANENTLY</span><input className="input" value={answers.phrase} onChange={(event) => setAnswers({ ...answers, phrase: event.target.value })} required /></label>
+            <label><span>1. Enter the exact item title: <b>{confirmItem.title}</b></span><input className="input" placeholder="Enter the item title exactly" value={answers.title} onChange={(event) => setAnswers({ ...answers, title: event.target.value })} required /></label>
+            <label><span>2. Enter the item's ID: <b className="mono">{confirmItem.id}</b></span><input className="input mono" placeholder="Enter the item ID exactly" value={answers.id} onChange={(event) => setAnswers({ ...answers, id: event.target.value })} required /></label>
+            <label><span>3. Type DELETE PERMANENTLY</span><input className="input" placeholder="DELETE PERMANENTLY" value={answers.phrase} onChange={(event) => setAnswers({ ...answers, phrase: event.target.value })} required /></label>
           </div>
           <button className="btn btn-primary danger-button" disabled={busy || !paymentCheckReady || Boolean(paymentCounts[confirmItem.id])}>{busy ? 'Deleting...' : 'Confirm permanent deletion'}</button>{' '}
           <button className="btn btn-ghost" type="button" disabled={busy} onClick={() => setConfirmItem(null)}>Cancel</button>
@@ -1542,7 +1710,7 @@ function ActivityCleanup() {
       return;
     }
     const startLabel = start.toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' });
-    if (!window.confirm(`Permanently delete Swint activity created from ${startLabel} through now? Payment records will be removed from this database, but payments will not be reversed with providers. Accounts, institutions, academic directory entries, site settings and testimonials will be kept. This cannot be undone.`)) return;
+    if (!window.confirm(`Permanently delete Swint' activity created from ${startLabel} through now? Payment records will be removed from this database, but payments will not be reversed with providers. Accounts, institutions, academic directory entries, site settings and testimonials will be kept. This cannot be undone.`)) return;
 
     setBusy(true);
     try {
@@ -1583,7 +1751,7 @@ function ActivityCleanup() {
         confirmation: resetConfirmation,
       });
       setResetMessage(
-        `Reset complete: ${Number(result.firebase_accounts_deleted) || 0} Firebase accounts, ${Number(result.profiles_deleted) || 0} Swint profiles, ${Number(result.payments_deleted) || 0} payments, ${Number(result.items_deleted) || 0} items, ${Number(result.courses_deleted) || 0} courses, and ${Number(result.support_requests_deleted) || 0} support requests removed. The 30-institution test catalog was restored.${result.image_cleanup_warning ? ` ${result.image_cleanup_warning}` : ''}`,
+        `Reset complete: ${Number(result.firebase_accounts_deleted) || 0} Firebase accounts, ${Number(result.profiles_deleted) || 0} Swint' profiles, ${Number(result.payments_deleted) || 0} payments, ${Number(result.items_deleted) || 0} items, ${Number(result.courses_deleted) || 0} courses, and ${Number(result.support_requests_deleted) || 0} support requests removed. The 30-institution test catalog was restored.${result.image_cleanup_warning ? ` ${result.image_cleanup_warning}` : ''}`,
       );
       setResetConfirmation('');
     } catch (resetError) {
@@ -1611,11 +1779,11 @@ function ActivityCleanup() {
       {message && <p className="ok" role="status">{message}</p>}
       <div className="activity-cleanup-reset">
         <h3>Reset the entire test environment</h3>
-        <p className="note">This permanently deletes every non-Super-Admin Firebase account and Swint profile, all payments and activity, and the current academic directory. It keeps all Super Admin accounts, institutions, site settings, and testimonials, then restores editable test-starter faculties, departments, programmes, and cohorts for 20 universities and 10 polytechnics. Paystack, OPay, and bank records are not reversed or deleted. The Supabase Edge Function needs Firebase service-account credentials (`FIREBASE_SERVICE_ACCOUNT_JSON`, or `FIREBASE_SERVICE_ACCOUNT_EMAIL` plus `FIREBASE_SERVICE_ACCOUNT_PRIVATE_KEY`); keep them server-side, never in the client app.</p>
+        <p className="note">This permanently deletes every non-Super-Admin Firebase account and Swint' profile, all payments and activity, and the current academic directory. It keeps all Super Admin accounts, institutions, site settings, and testimonials, then restores editable test-starter faculties, departments, programmes, and cohorts for 20 universities and 10 polytechnics. Paystack, OPay, and bank records are not reversed or deleted. The Supabase Edge Function needs Firebase service-account credentials (`FIREBASE_SERVICE_ACCOUNT_JSON`, or `FIREBASE_SERVICE_ACCOUNT_EMAIL` plus `FIREBASE_SERVICE_ACCOUNT_PRIVATE_KEY`); keep them server-side, never in the client app.</p>
         <form className="activity-cleanup-form" onSubmit={resetTestingData}>
           <label className="field" htmlFor="full-test-reset-confirmation">
             <span>Type RESET SWINT TEST DATA to confirm</span>
-            <input id="full-test-reset-confirmation" className="input" type="text" autoComplete="off" value={resetConfirmation} onChange={(event) => setResetConfirmation(event.target.value)} required />
+            <input id="full-test-reset-confirmation" className="input" type="text" autoComplete="off" placeholder="RESET SWINT TEST DATA" value={resetConfirmation} onChange={(event) => setResetConfirmation(event.target.value)} required />
           </label>
           <button className="btn btn-primary danger-button" type="submit" disabled={resetBusy || resetConfirmation !== 'RESET SWINT TEST DATA'}>
             {resetBusy ? 'Resetting test environment...' : 'Reset all test data'}
@@ -1647,7 +1815,7 @@ export function LecturerApprovals({ fixedSchoolId = '' }) {
     setError('');
     const { error: approvalError } = fixedSchoolId
       ? await sb.rpc('institution_admin_set_lecturer_approval', { p_profile_id: id, p_approved: true })
-      : await sb.from('profiles').update({ approved: true }).eq('id', id);
+      : await sb.rpc('admin_set_lecturer_approval', { p_profile_id: id, p_approved: true });
     if (approvalError) setError(`Could not approve this lecturer: ${approvalError.message}`);
     else await load();
   };
@@ -1851,25 +2019,38 @@ function CourseRepDues() {
   return (
     <div className="admin-rep-dues">
       <div className="admin-rep-dues-summary">
-        <div><span>Awaiting review</span><b>{rows === null ? '—' : pendingCount.toLocaleString('en-NG')}</b></div>
-        <div><span>All requests</span><b>{rows === null ? '—' : rows.length.toLocaleString('en-NG')}</b></div>
-        <p>Every request remains closed until a Super Admin approves it. Approved funds are routed to the appointed course rep.</p>
+        <div className="admin-rep-dues-metric">
+          <span className="admin-rep-dues-metric-icon"><Clock3 size={18} aria-hidden="true" /></span>
+          <div><span>Awaiting review</span><b>{rows === null ? '—' : pendingCount.toLocaleString('en-NG')}</b></div>
+        </div>
+        <div className="admin-rep-dues-metric">
+          <span className="admin-rep-dues-metric-icon"><BookOpen size={18} aria-hidden="true" /></span>
+          <div><span>All requests</span><b>{rows === null ? '—' : rows.length.toLocaleString('en-NG')}</b></div>
+        </div>
+        <p className="admin-rep-dues-policy"><b>Approval policy</b><span>Every request remains closed until a Super Admin approves it. Approved funds are routed to the appointed course rep.</span></p>
       </div>
       <div className="admin-rep-dues-toolbar">
-        <input className="input" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search rep, course, school or reason" aria-label="Search course-rep dues requests" />
-        <select className="input" value={filter} onChange={(event) => setFilter(event.target.value)} aria-label="Filter course-rep dues requests">
+        <label className="admin-rep-dues-search">
+          <Search size={17} aria-hidden="true" />
+          <input className="input" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search rep, course, school or reason" aria-label="Search course-rep dues requests" />
+        </label>
+        <PillSelect className="input admin-rep-dues-filter" value={filter} onChange={(event) => setFilter(event.target.value)} aria-label="Filter course-rep dues requests">
           <option value="pending">Awaiting review</option>
           <option value="approved">Approved</option>
           <option value="rejected">Rejected</option>
           <option value="all">All requests</option>
-        </select>
-        <button type="button" className="btn btn-ghost btn-sm" onClick={load} disabled={rows === null}>Refresh</button>
+        </PillSelect>
+        <button type="button" className="btn btn-ghost btn-sm admin-rep-dues-refresh" onClick={load} disabled={rows === null}><RefreshCw size={15} aria-hidden="true" />Refresh</button>
       </div>
       {loadError && <p className="error" role="alert">{loadError}</p>}
       {error && <p className="error" role="alert">{error}</p>}
       {message && <p className="ok" role="status">{message}</p>}
-      {rows === null ? <p role="status">Loading course-rep dues requests…</p> : loadError ? null : visibleRows.length === 0 ? (
-        <p className="empty">{rows.length ? 'No requests match this filter.' : 'No course-rep dues requests have been submitted.'}</p>
+      {rows === null ? <p className="admin-rep-dues-loading" role="status">Loading course-rep dues requests…</p> : loadError ? null : visibleRows.length === 0 ? (
+        <div className="admin-rep-dues-empty" role="status">
+          <span><BookOpen size={22} aria-hidden="true" /></span>
+          <h2>{rows.length ? 'No requests match this view' : 'No course-rep dues requests yet'}</h2>
+          <p>{rows.length ? 'Try another status or search term to find a request.' : 'New submissions will appear here for review. Requests stay closed until approved.'}</p>
+        </div>
       ) : (
         <ul className="admin-rep-dues-list">
           {visibleRows.map((item) => {
@@ -1893,7 +2074,7 @@ function CourseRepDues() {
                 {item.rep_review_note && <p className="admin-rep-dues-review-note"><b>Review note:</b> {item.rep_review_note}</p>}
                 {item.rep_approval_status === 'pending' && (
                   <div className="admin-rep-dues-actions">
-                    <label className="field"><span>Rejection note <small>(required to reject)</small></span><textarea className="input" rows={2} maxLength={500} value={notes[item.id] || ''} onChange={(event) => setNotes({ ...notes, [item.id]: event.target.value })} /></label>
+                    <label className="field"><span>Rejection note <small>(required to reject)</small></span><textarea className="input" rows={2} maxLength={500} placeholder="Explain why this request is being rejected" value={notes[item.id] || ''} onChange={(event) => setNotes({ ...notes, [item.id]: event.target.value })} /></label>
                     <div className="cta">
                       <button type="button" className="btn btn-primary btn-sm" onClick={() => review(item, 'approve')} disabled={busyId === item.id}>{busyId === item.id ? 'Reviewing…' : 'Approve and publish'}</button>
                       <button type="button" className="btn btn-ghost btn-sm" onClick={() => review(item, 'reject')} disabled={busyId === item.id || (notes[item.id] || '').trim().length < 5}>Reject request</button>
@@ -1913,6 +2094,7 @@ const ADMIN_SECTIONS = [
   { key: 'Overview', label: 'Overview', icon: LayoutDashboard },
   { key: 'Platform Analytics', label: 'Platform Analytics', icon: Activity },
   { key: 'Schools', label: 'Schools', icon: Landmark },
+  { key: 'Institution branding', label: 'Institution Branding', icon: Building2 },
   { key: 'Academic directory', label: 'Academic Directory', icon: Network },
   { key: 'Classes', label: 'Classes / Cohorts', icon: Users },
   { key: 'Payments', label: 'Payments', icon: CreditCard },
@@ -1937,6 +2119,7 @@ export default function Admin() {
     Overview,
     'Platform Analytics': PlatformAnalytics,
     Schools,
+    'Institution branding': InstitutionBranding,
     'Academic directory': AcademicDirectory,
     Classes,
     Payments,
@@ -1950,7 +2133,7 @@ export default function Admin() {
     'Activity cleanup': ActivityCleanup,
     Support: () => <SupportInbox adminMode onNavigate={navigation.navigate} />,
     'Site settings': SiteSettings,
-    'My Account': () => <PortalAccountDetails profile={profile} user={user} roleLabel="Super Admin" />,
+    'My Account': () => <PortalAccountDetails profile={profile} user={user} roleLabel="Super Admin" showSecuritySummary />,
   };
   const View = views[tab];
   const currentSection = ADMIN_SECTIONS.find((section) => section.key === tab) || (tab === 'My Account' ? { label: 'My Account' } : ADMIN_SECTIONS[0]);
@@ -1981,14 +2164,19 @@ export default function Admin() {
               </button>
             );
           })}
+          <LocationSharingMenuItem className="admin-sidebar-link location-sharing-nav-link" />
         </nav>
         <div className="admin-sidebar-footer">
           <div className="admin-tenant-card">
             <span className="admin-tenant-icon"><Building2 size={18} aria-hidden="true" /></span>
-            <div><b>Swint Platform</b><small>All institutions</small></div>
+            <div><b>Swint' Platform</b><small>All institutions</small></div>
           </div>
           <a className="admin-sidebar-utility" href="/"><ExternalLink size={16} aria-hidden="true" />Public site</a>
-          <PortalAccountFooter onMyAccount={() => { setTab('My Account'); setSidebarOpen(false); }} onLogout={() => signOut(auth)} />
+          <PortalAccountFooter
+            myAccountActive={tab === 'My Account'}
+            onMyAccount={() => { setTab('My Account'); setSidebarOpen(false); }}
+            onLogout={() => signOut(auth)}
+          />
         </div>
       </aside>
       <div className="admin-main">
@@ -2013,12 +2201,13 @@ export default function Admin() {
             <div>
               <p className="admin-breadcrumb">SUPER ADMIN <span>/</span> {currentSection.label.toUpperCase()}</p>
               <h1>{tab === 'Overview' ? `${greeting}, ${firstName}` : currentSection.label}</h1>
-              <p>{tab === 'Overview' ? 'Monitor collections, verify payments and manage academic dues.' : `Manage ${currentSection.label.toLowerCase()} across the Swint platform.`}</p>
+              <p>{tab === 'Overview' ? 'Monitor collections, verify payments and manage academic dues.' : `Manage ${currentSection.label.toLowerCase()} across the Swint' platform.`}</p>
             </div>
           </div>
           <div className="admin-content"><View /></div>
         </main>
       </div>
+      <AdminChangeToast />
       <SupportAgentButton onClick={() => { navigation.navigate('Support'); setSidebarOpen(false); }} />
     </div>
   );

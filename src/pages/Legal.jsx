@@ -15,10 +15,12 @@ const PAGES = {
     <p>Swint' lets students pay lecturers and course reps for course items. This page explains what we collect and why. We aim to handle personal data in line with the Nigeria Data Protection Act 2023.</p>
     <h2>What we collect</h2>
     <p>Your name, email address, school, department, level and role. For payments: the item, amount, time, the payment method and a reference from the payment provider. If you collect money, the name and last four digits of your bank account.</p>
+    <h2>Optional location sharing</h2>
+    <p>If you choose “Share location” while signed in, your browser will ask permission to use your device location. We round coordinates to approximately 10 km and use them only to show aggregated active-user location counts to the Super Admin. We store only your latest rounded location while sharing is enabled. You can stop sharing in the app at any time, which deletes the stored location. If you do not opt in, we do not collect your device location.</p>
     <h2>What we do not collect</h2>
     <p>We never see or store your card number or PIN. Cards and bank details are handled by Paystack and OPay.</p>
     <h2>How we use it</h2>
-    <p>To run your account, confirm payments, issue receipts, prevent fraud and double payments, and show school administrators counts such as how many students paid for a course. Those counts do not include names.</p>
+    <p>To run your account, confirm payments, issue receipts, prevent fraud and double payments, and show school administrators counts such as how many students paid for a course. We also count in-platform CSV exports and PWA installations by broad device category (mobile, desktop or tablet). A random per-install identifier is used to avoid counting the same PWA installation more than once. Native app-store installs require separate store reporting.</p>
     <h2>Who sees it</h2>
     <p>The person you pay sees your name, the item and the amount. Our administrators can see payment records. Our service providers (Firebase, Supabase, Paystack and OPay) process data for us. Course-rep invitation drafts are prepared on the lecturer’s device and sent through their chosen email provider when they press Send. We do not sell your data.</p>
     <h2>Your rights</h2>

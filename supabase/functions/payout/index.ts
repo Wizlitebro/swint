@@ -3,12 +3,33 @@ import { psHeaders } from '../_shared/providers.ts';
 
 const PS = 'https://api.paystack.co';
 async function resolve(bank_code: string, account_number: string) {
-  const r = await fetch(`${PS}/bank/resolve?account_number=${encodeURIComponent(account_number)}&bank_code=${encodeURIComponent(bank_code)}`, { headers: psHeaders() });
-  const j = await r.json().catch(() => null);
-  if (!r.ok || !j?.status || typeof j.data?.account_name !== 'string') {
-    throw new HttpError(400, 'We could not find that account. Check the bank and account number.');
+  let r: Response;
+  try {
+    r = await fetch(`${PS}/bank/resolve?account_number=${encodeURIComponent(account_number)}&bank_code=${encodeURIComponent(bank_code)}`, { headers: psHeaders() });
+  } catch {
+    console.error('Paystack account resolution request failed:', {
+      bankCode: bank_code,
+      failure: 'network',
+    });
+    throw new HttpError(502, 'Paystack could not be reached to verify this account. Try again.');
   }
-  return j.data.account_name;
+  const j = await r.json().catch(() => null);
+  if (!r.ok || !j?.status || typeof j.data?.account_name !== 'string' || !j.data.account_name.trim()) {
+    console.error('Paystack account resolution failed:', {
+      httpStatus: r.status,
+      providerStatus: r.ok && j?.status === true ? 'success' : 'rejected',
+      bankCode: bank_code,
+      accountNameReturned: typeof j?.data?.account_name === 'string' && Boolean(j.data.account_name.trim()),
+    });
+    if (r.status === 401 || r.status === 403) {
+      throw new HttpError(503, 'Paystack account verification is not authorized. Contact support.');
+    }
+    if (r.status === 429 || r.status >= 500) {
+      throw new HttpError(503, 'Paystack account verification is temporarily unavailable. Try again.');
+    }
+    throw new HttpError(400, 'Paystack could not verify this account. Check the selected bank and 10-digit account number, or contact support if they are correct.');
+  }
+  return j.data.account_name.trim();
 }
 
 Deno.serve(handler(async (req) => {
@@ -30,7 +51,9 @@ Deno.serve(handler(async (req) => {
         throw new HttpError(502, 'Paystack could not load the Nigerian bank list. Check the secret key and try again.');
       }
       for (const b of j.data) {
-        if (typeof b.name === 'string' && typeof b.code === 'string') banks.push({ name: b.name, code: b.code });
+        if (typeof b.name === 'string' && typeof b.code === 'string' && b.active === true && b.supports_transfer === true && b.is_deleted !== true) {
+          banks.push({ name: b.name, code: b.code });
+        }
       }
       next = j.meta?.next ?? ''; if (!next) break;
     }

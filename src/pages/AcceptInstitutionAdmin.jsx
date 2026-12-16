@@ -42,7 +42,7 @@ export default function AcceptInstitutionAdmin() {
   return (
     <Shell
       title={title}
-      sub={school ? `You now administer ${school.name} on Swint.` : 'Accept a single-use invitation to manage one institution on Swint.'}
+      sub={school ? `You now administer ${school.name} on Swint'.` : "Accept a single-use invitation to manage one institution on Swint'."}
       caption="One institution, one clear view of its academic activity."
       scene="course-rep-invite"
     >
@@ -58,14 +58,14 @@ export default function AcceptInstitutionAdmin() {
             <p className="error" role="alert">Verify {user.email} before accepting this invitation.</p>
             <Link className="btn btn-primary btn-block" to="/verify-email" state={{ from }}>Verify email</Link>
           </> : profile ? (
-            <p className="error" role="alert">This email already has a Swint profile. Institution-admin invitations require a dedicated account. Contact the Super Admin if you need access.</p>
+            <p className="error" role="alert">This email already has a Swint' profile. Institution-admin invitations require a dedicated account. Contact the Super Admin if you need access.</p>
           ) : !token ? null : (
             <form className="stack" onSubmit={accept}>
               <label className="field">
                 <span>Full name</span>
-                <input className="input" autoComplete="name" maxLength={200} value={fullName} onChange={(event) => setFullName(event.target.value)} required />
+                <input className="input" placeholder="Enter your full name" autoComplete="name" maxLength={200} value={fullName} onChange={(event) => setFullName(event.target.value)} required />
               </label>
-              <p className="note">This account will have access only to the institution named in the invitation. Existing Swint profiles cannot accept this dedicated-role invitation.</p>
+              <p className="note">This account will have access only to the institution named in the invitation. Existing Swint' profiles cannot accept this dedicated-role invitation.</p>
               <button className="btn btn-primary btn-block" type="submit" disabled={busy || !fullName.trim()}>
                 {busy ? 'Accepting invitation...' : 'Accept invitation'}
               </button>

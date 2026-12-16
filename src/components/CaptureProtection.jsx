@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-export default function CaptureProtection({ children, label = 'Swint', className = '' }) {
+export default function CaptureProtection({ children, label = "Swint'", className = '' }) {
   const [obscured, setObscured] = useState(false);
 
   useEffect(() => {
@@ -23,7 +23,7 @@ export default function CaptureProtection({ children, label = 'Swint', className
     <div className={`capture-protected ${className}`}>
       {children}
       <div className="capture-watermark" aria-hidden="true">
-        {Array.from({ length: 6 }, (_, index) => <span key={index}>{label} · Swint'</span>)}
+        {Array.from({ length: 6 }, (_, index) => <span key={index}>{label === "Swint'" ? label : `${label} · Swint'`}</span>)}
       </div>
       {obscured && <div className="capture-obscured" aria-hidden="true"><span>Protected Swint' view</span></div>}
     </div>
