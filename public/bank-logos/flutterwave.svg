@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 150 94" role="img" aria-label="Flutterwave ribbon">
+  <g fill="none" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round">
+    <ellipse cx="77" rx="25" ry="13" cy="47" transform="rotate(44 77 47)" stroke="#f79d2b"/>
+    <ellipse cx="77" rx="25" ry="13" cy="47" transform="rotate(-44 77 47)" stroke="#ef4e91"/>
+    <ellipse cx="77" rx="25" ry="13" cy="47" transform="rotate(90 77 47)" stroke="#34c6a3"/>
+  </g>
+</svg>

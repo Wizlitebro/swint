@@ -96,6 +96,20 @@ export async function hmacHex(secret: string, data: string, hash = 'SHA-512') {
   return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+export async function encryptSensitiveValue(value: string) {
+  const secret = env('SB_JWT_SECRET');
+  if (!secret) throw new HttpError(500, 'Sensitive account data encryption is not configured.');
+  const encoder = new TextEncoder();
+  const keyMaterial = await crypto.subtle.digest('SHA-256', encoder.encode(secret));
+  const key = await crypto.subtle.importKey('raw', keyMaterial, { name: 'AES-GCM' }, false, ['encrypt']);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ciphertext = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoder.encode(value)));
+  const bytes = new Uint8Array(iv.length + ciphertext.length);
+  bytes.set(iv);
+  bytes.set(ciphertext, iv.length);
+  return `enc:v1:${btoa(String.fromCharCode(...bytes))}`;
+}
+
 export function safeEqual(a: string, b: string) {
   if (a.length !== b.length) return false;
   let r = 0;

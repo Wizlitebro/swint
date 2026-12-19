@@ -103,7 +103,7 @@ The campus-payment illustration is bundled locally; the app does not fetch artwo
 5. Lecturers can change their own institution under **Account**, and must choose whether to keep existing items active at their prior institution or archive them.
 6. Archived items with no payment records can be permanently deleted after confirming the item title, item ID, and the exact phrase `DELETE PERMANENTLY`. Any item referenced by a payment is retained to preserve receipts.
 7. **Site settings** now supports uploading landing and sign-in/onboarding illustrations to the public `site-assets` bucket. Only Super Admins can upload or delete those assets. Use JPG, PNG, or WebP up to 5 MB.
-8. File selection is styled in the lecturer item form and Admin illustration controls. Paystack and OPay are displayed with their local logos.
+8. File selection is styled in the lecturer item form and Admin illustration controls. Paystack and OPay are displayed with local logos; Flutterwave uses a text wordmark.
 9. Super Admin overview shows daily payment-amount candlesticks from recent successful transactions, compact payer-count lines by school, and payment-provider totals. Analytics and payment-query errors are shown in the dashboard instead of leaving it on a loading state.
 
 # Step 14: legacy theme fields and permanent account deletion
@@ -137,6 +137,7 @@ The campus-payment illustration is bundled locally; the app does not fetch artwo
 7. Redeploy `session`, `pay-init`, `invite-course-rep`, and `verify-qr` so onboarding, checkout, course-rep invitations, and receipt verification enforce/show the programme and cohort:
    `supabase functions deploy session pay-init invite-course-rep list-course-rep-invitations verify-qr --no-verify-jwt --project-ref YOUR_PROJECT_REF`
 8. If onboarding still reports “Choose your level,” the deployed `session` function is older than this registration flow. Confirm migration 013 has been applied, redeploy `session`, then sign in with the same account and complete onboarding again; do not create a second account.
+9. Migration 065 changes programme/cohort progression to a student-requested move: students choose an active programme and cohort in their current department from **Student → Account**, then the General Course Rep assigned to their current cohort approves or declines it. The move takes effect only after approval; reps can view students registered in their assigned programme/cohort but cannot initiate moves for them.
 
 # Step 15: lecturer-managed academic directory
 
@@ -182,12 +183,12 @@ The source illustrations you provided are JPEGs; the bundled files are PNG conve
 
 If you want to keep the original JPEG, put it in `public/illustrations/` with its real `.jpg` or `.jpeg` extension and update the matching path in `DEFAULT_SITE_SETTINGS.illustrations` in `src/siteSettings.jsx` (for example, change `/illustrations/landing.png` to `/illustrations/landing.jpg`). Or use Admin → **Global site appearance and content** to upload it directly; JPG/JPEG, PNG, and WebP are accepted (up to 5 MB). An uploaded Admin image is saved as a custom URL and takes precedence over the bundled file. The current landing illustration uses a saved Supabase Storage URL, so replacing a local file alone will not change that image until you upload the replacement in Admin or change the saved setting to the local path.
 
-# How Paystack and OPay payments work
+# How Paystack, OPay, and Flutterwave payments work
 
-The payment flow is already implemented. The browser asks the `pay-init` Edge Function to start a payment; the function creates a pending record and calls Paystack or OPay using server-side secrets. The browser is redirected to that provider's checkout. Swint does not mark a payment as paid just because the browser returned: `pay-status` or a provider webhook verifies the transaction with the gateway and checks the amount before settling it.
+The browser asks the `pay-init` Edge Function to start a payment; the function creates a pending record and calls the selected provider using server-side secrets. The browser is redirected to that provider's checkout. Swint does not mark a payment as paid just because the browser returned: `pay-status` or a provider webhook verifies the transaction with the gateway and checks the amount before settling it.
 
-1. Create Paystack and OPay merchant accounts and use their test/sandbox credentials first.
-2. Put `PAYSTACK_SECRET_KEY`, `OPAY_MERCHANT_ID`, `OPAY_PUBLIC_KEY`, `OPAY_SECRET_KEY`, `OPAY_BASE_URL`, and `APP_URL` in Supabase Edge Function secrets (or a local, untracked `supabase/secrets.env`). OPay requires real merchant, public, and secret keys; empty or placeholder values cannot start or verify payments. The Paystack webhook signature is checked with `PAYSTACK_SECRET_KEY`; there is no separate `PAYSTACK_WEBHOOK_SECRET`. Keep secrets out of `.env`, frontend code, and any `VITE_` variable. The browser only needs the Supabase URL and public anon key.
+1. Create merchant accounts for the providers you want to use, and use test/sandbox credentials first.
+2. Put `PAYSTACK_SECRET_KEY`, `OPAY_MERCHANT_ID`, `OPAY_PUBLIC_KEY`, `OPAY_SECRET_KEY`, `OPAY_BASE_URL`, `FLW_SECRET_KEY`, `FLW_WEBHOOK_SECRET_HASH`, and `APP_URL` in Supabase Edge Function secrets (or a local, untracked `supabase/secrets.env`). OPay requires real merchant, public, and secret keys; empty or placeholder values cannot start or verify payments. The Paystack webhook signature is checked with `PAYSTACK_SECRET_KEY`; there is no separate `PAYSTACK_WEBHOOK_SECRET`. Keep secrets out of `.env`, frontend code, and any `VITE_` variable. The browser only needs the Supabase URL and public anon key.
 3. For OPay testing, use `https://testapi.opaycheckout.com`; use `https://liveapi.opaycheckout.com` only after going live. Set `APP_URL` to the exact local app origin while testing (for example `http://localhost:5173`) and to the public site URL in production:
    `supabase secrets set APP_URL=https://swint-2027.web.app --remote=nuukknqtpugtknqyygbp`
 4. Upload the secrets to the intended project with `supabase secrets set --env-file supabase/secrets.env --project-ref YOUR_PROJECT_REF`.
@@ -223,6 +224,23 @@ Before going live, replace test credentials with live credentials and rotate any
 8. Before accepting real payments, change `PAYSTACK_SECRET_KEY` to the **Live Secret Key** only in the production Supabase project's Edge Function secrets, configure that project's live webhook URL in Paystack Live Mode, and verify a small real transaction. Do not mix test and live keys or overwrite production secrets while learning.
 
 Paystack-hosted test card details and any test-bank information can change; use the current values in Paystack's official [Test Payments documentation](https://paystack.com/docs/payments/test-payments/).
+
+## Prepare Flutterwave test payments
+
+1. In a development Supabase project, run `supabase/migrations/068_flutterwave_payment_gateway.sql` after the existing migrations.
+2. Add `FLW_SECRET_KEY` and `FLW_WEBHOOK_SECRET_HASH` under **Project Settings → Edge Functions → Secrets**. Use Flutterwave test credentials; never add secrets to `.env`, a `VITE_` variable, or frontend code.
+3. Deploy `payout`, `pay-init`, `pay-status`, and `flutterwave-webhook` to the same Supabase project. Configure the Flutterwave test webhook URL as `https://YOUR_PROJECT_REF.supabase.co/functions/v1/flutterwave-webhook`.
+4. Each collector must open **Where your money goes** and save their bank account after `FLW_SECRET_KEY` is configured. Swint verifies it through Flutterwave and creates a separate Flutterwave subaccount. Account numbers are encrypted before storage and are never sent back to the browser.
+5. Enable Flutterwave in **Super Admin → Payments**. When creating an item, select Flutterwave under **Payment methods**. Existing items are not changed.
+6. Flutterwave payments stay disabled by default until the Super Admin enables them. Existing checkouts can still settle after a provider is switched off.
+
+## Independent payment gateways and creator drafts
+
+1. Apply `supabase/migrations/069_isolated_payment_gateways.sql` after migration 068. It creates independent Paystack, Flutterwave, and OPay creator-account records, preserves existing subaccount references, adds each item's preferred gateway, and keeps drafts private until published.
+2. Deploy `payout`, `pay-init`, `pay-status`, `paystack-webhook`, `flutterwave-webhook`, `opay-webhook`, and `gateway-admin` to the same Supabase project. Keep provider credentials in Supabase Edge Function Secrets; Super Admin → Payments shows only whether each provider's credentials are configured.
+3. OPay uses a platform-ledger account and does not create a subaccount. Its callback is checked with OPay's HMAC-SHA3-512 signature and then cross-verified through OPay's signed payment-status API.
+4. Paystack, Flutterwave, and OPay availability can be toggled independently in Super Admin → Payments. Collectors configure each provider separately under **Where your money goes**; items can accept multiple configured gateways, with one selected as the preferred checkout option.
+5. In the lecturer item form, **Save as Draft** keeps an item private and non-payable. Publish it from **Your items** after selecting an enabled, configured gateway.
 
 ## Step 18: platform analytics, alerts, support routing, and lecturer photos
 

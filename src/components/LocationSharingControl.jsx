@@ -195,7 +195,10 @@ export default function LocationSharingControl({ profile }) {
         </div>
       )}
       {settingsOpen && (
-        <aside ref={controlRef} className="location-sharing-control" aria-label="Location sharing preferences">
+        <div className="location-sharing-settings-backdrop" onPointerDown={(event) => {
+          if (event.target === event.currentTarget) setSettingsOpen(false);
+        }}>
+        <aside ref={controlRef} className="location-sharing-control" role="dialog" aria-modal="true" aria-label="Location sharing preferences">
           <div className="location-sharing-icon"><MapPin size={17} aria-hidden="true" /></div>
           <div className="location-sharing-copy">
             <b>{sharing ? 'Approximate location sharing is on' : 'Help improve platform analytics'}</b>
@@ -211,6 +214,7 @@ export default function LocationSharingControl({ profile }) {
             : <button type="button" className="location-sharing-action" onClick={startSharing} disabled={busy}>{busy ? 'Getting location…' : 'Share location'}</button>}
           <button type="button" className="location-sharing-close" onClick={() => setSettingsOpen(false)} aria-label="Close location sharing panel"><X size={15} aria-hidden="true" /></button>
         </aside>
+        </div>
       )}
     </>
   );

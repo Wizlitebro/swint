@@ -69,7 +69,7 @@ export default function Footer() {
       </div>
       <div className="wrap footer-base">
         <span>© {new Date().getFullYear()} Swint'. All rights reserved.</span>
-        <span>Payments are processed by Paystack and OPay. Swint' never stores card details.</span>
+        <span>Payments are processed by Paystack, OPay and Flutterwave. Swint' never stores card details.</span>
       </div>
     </footer>
   );

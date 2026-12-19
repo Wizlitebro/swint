@@ -4,6 +4,7 @@ import { ArrowLeft, Download } from 'lucide-react';
 import { sb } from '../supabase';
 import { downloadCsv } from '../lib/csv.js';
 import { fetchAllPages } from '../lib/supabasePages.js';
+import PaymentProviderLogo from './PaymentProviderLogo.jsx';
 import { naira } from './DashShell.jsx';
 
 const STATUSES = ['success', 'pending', 'initiated', 'failed'];
@@ -138,7 +139,12 @@ export default function ItemPaidStudents({ item, onBack }) {
                 <td className="currency">{naira(payment.total_kobo)}</td>
                 <td><span className="badge">{payment.status}</span></td>
                 <td>
-                  <small>{payment.provider || 'Provider unavailable'}{payment.tx_code ? ` · Tx ${payment.tx_code}` : ''}</small>
+                  <small className="payment-list-provider">
+                    {payment.provider
+                      ? <PaymentProviderLogo provider={payment.provider} className="payment-provider-logo--compact" />
+                      : 'Provider unavailable'}
+                    {payment.tx_code ? ` · Tx ${payment.tx_code}` : ''}
+                  </small>
                   {payment.provider_ref && <small>Ref {payment.provider_ref}</small>}
                   {payment.flag && <small>Review: {payment.flag}</small>}
                 </td>

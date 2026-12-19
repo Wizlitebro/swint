@@ -11,7 +11,7 @@ import { isFederalPolytechnicNekede } from '../lib/institution.js';
 
 const steps = [
   ['Pick the item', 'Your lecturer publishes what is due, the price and the deadline, so you know exactly what you are paying for.'],
-  ['Pay with Paystack or OPay', 'Complete payment on the provider’s secure checkout page. The money goes to your lecturer or the course rep they appointed.'],
+  ['Pay with Paystack, OPay or Flutterwave', 'Complete payment on the provider’s secure checkout page. The money goes to your lecturer or the course rep they appointed.'],
   ["The provider confirms", "Swint' waits for the payment provider to confirm the transaction. Returning from checkout alone is not enough."],
   ['Show your receipt', 'Keep your transaction ID and show the receipt QR code, which refreshes every 30 seconds.'],
 ];
@@ -34,6 +34,11 @@ const bankLogos = {
 
 const bankLogoLockups = new Set(['FirstBank', 'Moniepoint', 'OPay', 'Paystack']);
 
+function isUniversityOfUyo(institution) {
+  return institution.short_name?.toUpperCase() === 'UNIUYO'
+    || institution.name?.toUpperCase().includes('UNIVERSITY OF UYO');
+}
+
 function InstitutionLogo({ institution }) {
   const isNekede = isFederalPolytechnicNekede(institution);
   if (isNekede) {
@@ -41,6 +46,15 @@ function InstitutionLogo({ institution }) {
       <>
         <img src="/bank-logos/fpno-crest.png" alt="" loading="lazy" />
         <span className="institution-logo-name">Federal Polytechnic Nekede</span>
+      </>
+    );
+  }
+
+  if (isUniversityOfUyo(institution)) {
+    return (
+      <>
+        <img src="/institution-logos/uniuyo-crest.png" alt="" loading="lazy" />
+        <span className="institution-logo-name">University of Uyo</span>
       </>
     );
   }
@@ -105,7 +119,7 @@ function InstitutionTickerRow({ institutions, reverse = false }) {
         {[0, 1].map((copy) => (
           <div className="bank-ticker-group" key={copy} aria-hidden={copy === 1}>
             {institutions.map((institution) => (
-              <span className={`bank-logo institution-logo${isFederalPolytechnicNekede(institution) ? ' institution-logo-nekede' : ''}`} key={`${copy}-${institution.id}`} title={institution.name}>
+              <span className={`bank-logo institution-logo${isFederalPolytechnicNekede(institution) ? ' institution-logo-nekede' : isUniversityOfUyo(institution) ? ' institution-logo-uniuyo' : ''}`} key={`${copy}-${institution.id}`} title={institution.name}>
                 <InstitutionLogo institution={institution} />
               </span>
             ))}
@@ -124,7 +138,7 @@ function MixedTickerRow({ institutions, banks, reverse = false }) {
         {[0, 1].map((copy) => (
           <div className="bank-ticker-group" key={copy} aria-hidden={copy === 1}>
             {institutions.map((institution) => (
-              <span className={`bank-logo institution-logo${isFederalPolytechnicNekede(institution) ? ' institution-logo-nekede' : ''}`} key={`${copy}-institution-${institution.id}`} title={institution.name}>
+              <span className={`bank-logo institution-logo${isFederalPolytechnicNekede(institution) ? ' institution-logo-nekede' : isUniversityOfUyo(institution) ? ' institution-logo-uniuyo' : ''}`} key={`${copy}-institution-${institution.id}`} title={institution.name}>
                 <InstitutionLogo institution={institution} />
               </span>
             ))}
@@ -158,10 +172,12 @@ function TestimonialStory({ testimonial, index, direction }) {
     }
 
     let typingTimer;
+    let cycleTimer;
     const nameTimer = window.setTimeout(() => setPhase('name'), 350);
     const institutionTimer = window.setTimeout(() => setPhase('institution'), 850);
-    const quoteTimer = window.setTimeout(() => {
+    const startTyping = () => {
       setPhase(quote ? 'typing' : 'done');
+      setTypedQuote('');
       if (!quote) return;
       let character = 0;
       const interval = Math.max(16, Math.min(34, 9000 / quote.length));
@@ -171,15 +187,21 @@ function TestimonialStory({ testimonial, index, direction }) {
         if (character >= quote.length) {
           window.clearInterval(typingTimer);
           setPhase('done');
+          cycleTimer = window.setTimeout(() => {
+            setPhase('typing');
+            startTyping();
+          }, 2200);
         }
       }, interval);
-    }, 1350);
+    };
+    const quoteTimer = window.setTimeout(startTyping, 1350);
 
     return () => {
       window.clearTimeout(nameTimer);
       window.clearTimeout(institutionTimer);
       window.clearTimeout(quoteTimer);
       window.clearInterval(typingTimer);
+      window.clearTimeout(cycleTimer);
     };
   }, [testimonial.id, quote]);
 
@@ -314,6 +336,7 @@ function PaymentJourneyPreview() {
 export default function Landing() {
   const { settings } = useSiteSettings();
   const { user, profile, ready, needsOnboarding } = useAuth();
+  const [isScrolled, setIsScrolled] = useState(() => window.scrollY > 0);
   const accountPath = user
     ? !user.emailVerified ? '/verify-email' : needsOnboarding ? '/onboarding' : '/dashboard'
     : '';
@@ -323,6 +346,14 @@ export default function Landing() {
   const [institutions, setInstitutions] = useState([]);
   const [activeTestimonial, setActiveTestimonial] = useState(0);
   const [testimonialDirection, setTestimonialDirection] = useState('next');
+
+  useEffect(() => {
+    const updateScrollState = () => setIsScrolled(window.scrollY > 0);
+    window.addEventListener('scroll', updateScrollState, { passive: true });
+    updateScrollState();
+    return () => window.removeEventListener('scroll', updateScrollState);
+  }, []);
+
   useEffect(() => {
     let active = true;
     sb.from('site_testimonials')
@@ -399,7 +430,7 @@ export default function Landing() {
   return (
     <div className="landing-page">
       <header className="wrap nav">
-        <Logo />
+        <Logo animated scrolled={isScrolled} />
         <HamburgerMenu label="Open main menu" className="landing-menu">
           <nav className="menu-items" aria-label="Main navigation">
             <a className="menu-item" href="#how"><ExternalLink size={18} aria-hidden="true" />How it works</a>

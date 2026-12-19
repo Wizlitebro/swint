@@ -48,7 +48,25 @@
         ]
       },
       {
-        "source": "/favicon.svg",
+        "source": "/favicon*",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache"
+          }
+        ]
+      },
+      {
+        "source": "/swint-sphere-512.png",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache"
+          }
+        ]
+      },
+      {
+        "source": "/apple-touch-icon.png",
         "headers": [
           {
             "key": "Cache-Control",

@@ -8,6 +8,29 @@ import { sb } from './supabase';
 const Ctx = createContext({ user: null, profile: null, ready: false });
 export const useAuth = () => useContext(Ctx);
 
+const SWITCHABLE_ROLE_ORDER = ['student', 'lecturer', 'institution_admin', 'general_course_rep', 'non_academic_staff'];
+
+export const switchableRolesFor = (profile) => {
+  const candidates = new Set([
+    ...(Array.isArray(profile?.available_roles) ? profile.available_roles : []),
+    profile?.base_role,
+    profile?.previous_role,
+    profile?.role,
+  ]);
+  return [
+    ...(SWITCHABLE_ROLE_ORDER.includes(profile?.role) ? [profile.role] : []),
+    ...SWITCHABLE_ROLE_ORDER.filter((role) => role !== profile?.role && candidates.has(role)),
+  ];
+};
+
+export const hasMultipleRoles = (profile) => switchableRolesFor(profile).length > 1;
+export const profileDisplayName = (profile) => profile?.display_name || profile?.full_name || '';
+export const isPrimaryRole = (profile) => {
+  if (!profile) return false;
+  if (profile.base_role) return profile.role === profile.base_role;
+  return !hasMultipleRoles(profile);
+};
+
 export function AuthProvider({ children }) {
   const [s, setS] = useState({ user: null, profile: null, ready: false, needsOnboarding: false, error: '' });
   const sync = useCallback(async (user, onboard) => {
@@ -39,7 +62,14 @@ export function AuthProvider({ children }) {
     }, 60000);
     return () => window.clearInterval(timer);
   }, [s.profile?.id, s.ready]);
-  const value = { ...s, refresh: () => sync(auth.currentUser), onboard: (b) => sync(auth.currentUser, b) };
+  const switchRole = useCallback(async (role) => {
+    if (!auth.currentUser) return null;
+    clearSession();
+    const d = await loadSession(auth.currentUser, null, role);
+    setS({ user: auth.currentUser, profile: d.profile, ready: true, needsOnboarding: !d.profile, error: '' });
+    return d;
+  }, []);
+  const value = { ...s, refresh: () => sync(auth.currentUser), onboard: (b) => sync(auth.currentUser, b), switchRole };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
@@ -48,13 +78,32 @@ export const homeFor = (role) => ({
   lecturer: '/lecturer',
   super_admin: '/admin',
   institution_admin: '/institution-admin',
+  general_course_rep: '/general-course-rep',
+  non_academic_staff: '/personal-account',
 }[role] || '/login');
 
 // roles omitted = any signed-in, verified user with a profile
 export function RequireAuth({ roles, children, allowOfflineReceipt = false }) {
   const { user, profile, ready, needsOnboarding, error, refresh } = useAuth();
   const location = useLocation();
-  if (!ready) return <p className="wrap" style={{ padding: '4rem 0' }}>Loading...</p>;
+  if (!ready) {
+    const paymentRoute = /^\/(receipt\/|pay\/return)/.test(location.pathname);
+    if (paymentRoute) {
+      return (
+        <div className="refresh-experience" role="status" aria-live="polite" aria-label="Loading payment receipt">
+          <div className="refresh-experience-content">
+            <div className="refresh-wordmark" aria-label="Swint">
+              <span className="refresh-wordmark-text"><span>S</span><span>w</span><span>i</span><span>n</span><span>t</span></span>
+              <span className="refresh-apostrophe">'</span>
+            </div>
+            <div className="refresh-progress" aria-hidden="true"><span /></div>
+            <p>Bringing your payment updates together — just a moment while we confirm everything securely.</p>
+          </div>
+        </div>
+      );
+    }
+    return <p className="wrap" style={{ padding: '4rem 0' }}>Loading...</p>;
+  }
   if (!user) return <Navigate to="/login" replace state={{ from: location }} />;
   if (!user.emailVerified) return <Navigate to="/verify-email" replace state={{ from: location }} />;
   if (error) {

@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import PillSelect from './PillSelect.jsx';
-import { useAuth } from '../auth.jsx';
+import { hasMultipleRoles, useAuth } from '../auth.jsx';
 import { sb } from '../supabase';
-
-const CHANGE_LIMIT = 3;
+import NotificationSettings from './NotificationSettings';
+import DisplayNameEditor from './DisplayNameEditor.jsx';
+import { sortAcademicProgression } from '../lib/academicOrdering.js';
 
 export default function StudentAccount() {
   const { profile, refresh } = useAuth();
@@ -16,7 +18,6 @@ export default function StudentAccount() {
   const [departmentId, setDepartmentId] = useState(profile.department_id || '');
   const [programmeId, setProgrammeId] = useState(profile.programme_id || '');
   const [cohortId, setCohortId] = useState(profile.cohort_id || '');
-  const [changes, setChanges] = useState(profile.academic_profile_changes || 0);
   const [hasRep, setHasRep] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -26,6 +27,19 @@ export default function StudentAccount() {
   const [matricBusy, setMatricBusy] = useState(false);
   const [matricError, setMatricError] = useState('');
   const [matricMessage, setMatricMessage] = useState('');
+  const [transferRequests, setTransferRequests] = useState([]);
+
+  useEffect(() => {
+    sb.from('student_cohort_transfers')
+      .select('id,status,from_cohort_id,to_cohort_id,carryover_course_ids,stay_in_carryover_courses,from_cohort:academic_cohorts!student_cohort_transfers_from_cohort_id_fkey(name),to_cohort:academic_cohorts!student_cohort_transfers_to_cohort_id_fkey(name,programme:academic_programmes(name))')
+      .eq('student_id', profile.id).in('status', ['pending', 'accepted', 'declined'])
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .then(({ data, error: loadError }) => {
+        if (loadError) setError(`Could not load cohort move requests: ${loadError.message}`);
+        else setTransferRequests(data || []);
+      });
+  }, [profile.id]);
 
   useEffect(() => {
     let active = true;
@@ -57,9 +71,8 @@ export default function StudentAccount() {
     setDepartmentId(profile.department_id || '');
     setProgrammeId(profile.programme_id || '');
     setCohortId(profile.cohort_id || '');
-    setChanges(profile.academic_profile_changes || 0);
     setMatricNumber(profile.matric_number || '');
-  }, [profile.academic_profile_changes, profile.academic_unit_id, profile.cohort_id, profile.department_id, profile.matric_number, profile.programme_id]);
+  }, [profile.academic_unit_id, profile.cohort_id, profile.department_id, profile.matric_number, profile.programme_id]);
 
   useEffect(() => {
     let active = true;
@@ -114,7 +127,7 @@ export default function StudentAccount() {
         if (queryError) {
           setError('Could not load programmes for this department.');
           setProgrammes([]);
-        } else setProgrammes(data || []);
+        } else setProgrammes(sortAcademicProgression(data || []));
       })
       .catch(() => {
         if (active) {
@@ -135,7 +148,7 @@ export default function StudentAccount() {
         if (queryError) {
           setError('Could not load classes or cohorts for this programme.');
           setCohorts([]);
-        } else setCohorts(data || []);
+        } else setCohorts(sortAcademicProgression(data || []));
       })
       .catch(() => {
         if (active) {
@@ -146,11 +159,9 @@ export default function StudentAccount() {
     return () => { active = false; };
   }, [programmeId]);
 
-  const changed = (academicUnitId || null) !== (profile.academic_unit_id || null)
-    || (departmentId || null) !== (profile.department_id || null)
-    || (programmeId || null) !== (profile.programme_id || null)
+  const needsMoveApproval = (programmeId || null) !== (profile.programme_id || null)
     || (cohortId || null) !== (profile.cohort_id || null);
-  const limitReached = changes >= CHANGE_LIMIT;
+  const pendingTransfer = transferRequests.find((request) => request.status === 'pending');
 
   const save = async (event) => {
     event.preventDefault();
@@ -158,21 +169,23 @@ export default function StudentAccount() {
     setMessage('');
     setBusy(true);
     try {
-      const { error: saveError } = await sb.rpc('update_student_academic_profile', {
-        p_school_id: profile.school_id,
-        p_academic_unit_id: academicUnitId,
-        p_department_id: departmentId,
-        p_programme_id: programmeId,
-        p_cohort_id: cohortId,
-      });
-      if (saveError) throw saveError;
-
-      const session = await refresh();
-      if (!session?.profile) {
-        setMessage('Your changes were saved. Refresh the page to update your account view.');
-      } else {
-        setChanges(session.profile.academic_profile_changes || 0);
-        setMessage('Your academic profile and student cohort have been updated.');
+      if (needsMoveApproval) {
+        if (academicUnitId !== (profile.academic_unit_id || '') || departmentId !== (profile.department_id || '')) {
+          throw new Error('Programme and cohort move requests must stay within your current department. Contact Support if your department needs correction.');
+        }
+        if (!cohortId) throw new Error('Choose a target programme and cohort before requesting a move.');
+        if (pendingTransfer) throw new Error('You already have a cohort move request waiting for approval.');
+        const { error: requestError } = await sb.rpc('request_student_cohort_transfer', {
+          p_to_cohort_id: cohortId,
+        });
+        if (requestError) throw requestError;
+        const { data: requests, error: loadError } = await sb.from('student_cohort_transfers')
+          .select('id,status,from_cohort_id,to_cohort_id,carryover_course_ids,stay_in_carryover_courses,from_cohort:academic_cohorts!student_cohort_transfers_from_cohort_id_fkey(name),to_cohort:academic_cohorts!student_cohort_transfers_to_cohort_id_fkey(name,programme:academic_programmes(name))')
+          .eq('student_id', profile.id).in('status', ['pending', 'accepted', 'declined'])
+          .order('created_at', { ascending: false }).limit(1);
+        if (loadError) throw loadError;
+        setTransferRequests(requests || []);
+        setMessage('Your move request was sent to the General Course Rep for approval. Your programme and cohort will change after approval.');
       }
     } catch (saveError) {
       setError(saveError.message || 'Could not save your account changes. Try again.');
@@ -209,15 +222,23 @@ export default function StudentAccount() {
   return (
     <div className="account-layout">
     <div className="account-main-column">
+    {transferRequests.map((request) => (
+      <section className="panel cohort-transfer-prompt" key={request.id} aria-labelledby={`cohort-transfer-${request.id}`}>
+        <h2 id={`cohort-transfer-${request.id}`}>{request.status === 'pending' ? 'Move request awaiting approval' : `Move request ${request.status}`}</h2>
+        <p>Your request to move from <b>{request.from_cohort?.name}</b> to <b>{[request.to_cohort?.programme?.name, request.to_cohort?.name].filter(Boolean).join(' · ')}</b> was {request.status === 'pending' ? 'sent to your General Course Rep for approval' : request.status}.</p>
+      </section>
+    ))}
+    {hasMultipleRoles(profile) && <Link className="btn btn-ghost" to="/role-select">Switch role</Link>}
+    <DisplayNameEditor />
+    <NotificationSettings />
     <section className="panel account-panel" aria-labelledby="account-title">
       <div className="account-heading">
         <div>
           <p className="eyebrow">STUDENT ACCOUNT</p>
-          <h2 id="account-title">Academic profile</h2>
+          <h2 id="account-title">Programme and cohort</h2>
         </div>
-        <span className="change-count">{changes} of {CHANGE_LIMIT} changes used</span>
       </div>
-      <p className="note">You can update your academic details up to three times. Your institution is fixed after onboarding; file a Support complaint for Super Admin review if it needs correcting. Your payment history and receipts stay with your account.</p>
+      <p className="note">Request a programme or cohort move here; your General Course Rep must approve before it takes effect. Your institution, faculty/school, and department are fixed. Contact Support for corrections. Your payment history and receipts stay with your account.</p>
       {hasRep && <p className="account-notice">You are a course rep. Ask your lecturer to remove that role before changing your academic profile so it stays aligned with your assigned course.</p>}
       <form className="account-form" onSubmit={save}>
         <label className="field">
@@ -235,7 +256,7 @@ export default function StudentAccount() {
             className="input"
             value={academicUnitId}
             onChange={(event) => { setAcademicUnitId(event.target.value); setDepartmentId(''); setProgrammeId(''); setCohortId(''); setMessage(''); }}
-            disabled={busy || limitReached || hasRep || units === null || units.length === 0}
+            disabled
             required
           >
             <option value="">{units === null ? 'Loading faculties and schools...' : units.length ? 'Select your faculty or school' : 'No faculties or schools listed'}</option>
@@ -248,7 +269,7 @@ export default function StudentAccount() {
             className="input"
             value={departmentId}
             onChange={(event) => { setDepartmentId(event.target.value); setProgrammeId(''); setCohortId(''); setMessage(''); }}
-            disabled={busy || limitReached || hasRep || departments === null || departments.length === 0}
+            disabled
             required
           >
             <option value="">{!academicUnitId ? 'Choose a faculty or school first' : departments === null ? 'Loading departments...' : departments.length ? 'Select a department' : 'No departments listed under this unit'}</option>
@@ -261,7 +282,7 @@ export default function StudentAccount() {
             className="input"
             value={programmeId}
             onChange={(event) => { setProgrammeId(event.target.value); setCohortId(''); setMessage(''); }}
-            disabled={busy || limitReached || hasRep || !departmentId || programmes === null || programmes.length === 0}
+            disabled={busy || hasRep || Boolean(pendingTransfer) || !departmentId || programmes === null || programmes.length === 0}
             required
           >
             <option value="">{!departmentId ? 'Choose a department first' : programmes === null ? 'Loading programmes...' : programmes.length ? 'Select your programme' : 'No programmes listed'}</option>
@@ -274,19 +295,18 @@ export default function StudentAccount() {
             className="input"
             value={cohortId}
             onChange={(event) => { setCohortId(event.target.value); setMessage(''); }}
-            disabled={busy || limitReached || hasRep || !programmeId || cohorts === null || cohorts.length === 0}
+            disabled={busy || hasRep || Boolean(pendingTransfer) || !programmeId || cohorts === null || cohorts.length === 0}
             required
           >
             <option value="">{!programmeId ? 'Choose a programme first' : cohorts === null ? 'Loading classes and cohorts...' : cohorts.length ? 'Select your class or cohort' : 'No classes or cohorts listed'}</option>
             {(cohorts || []).map((cohort) => <option key={cohort.id} value={cohort.id}>{cohort.name}</option>)}
           </PillSelect>
         </label>
-        {limitReached && <p className="note">You have used all three academic detail changes. For an institution correction, file a Support complaint for Super Admin review.</p>}
         {error && <p className="error" role="alert">{error}</p>}
         {message && <p className="ok" role="status">{message}</p>}
         <div>
-          <button className="btn btn-primary" type="submit" disabled={busy || !changed || limitReached}>
-            {busy ? 'Saving...' : 'Save changes'}
+          <button className="btn btn-primary" type="submit" disabled={busy || !needsMoveApproval || Boolean(pendingTransfer)}>
+            {busy ? 'Submitting...' : 'Request programme / cohort move'}
           </button>
         </div>
       </form>

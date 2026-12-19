@@ -8,9 +8,11 @@ import { CollectionBars } from '../components/Charts.jsx';
 import { DEFAULT_SITE_SETTINGS, THEMES, useSiteSettings } from '../siteSettings.jsx';
 import FilePicker from '../components/FilePicker.jsx';
 import InstitutionAdminInvites from '../components/InstitutionAdminInvites.jsx';
+import GeneralCourseRepInvites from '../components/GeneralCourseRepInvites';
 import SupportInbox from '../components/SupportInbox.jsx';
+import AdminChats from '../components/AdminChats.jsx';
 import LocationSharingMenuItem from '../components/LocationSharingMenuItem.jsx';
-import { useAuth } from '../auth.jsx';
+import { profileDisplayName, useAuth } from '../auth.jsx';
 import Logo from '../components/Logo.jsx';
 import { downloadCsv } from '../lib/csv.js';
 import { fetchAllPages } from '../lib/supabasePages.js';
@@ -21,7 +23,8 @@ import PaymentProviderLogo from '../components/PaymentProviderLogo.jsx';
 import NairaIcon from '../components/NairaIcon.jsx';
 import PortalAccountFooter from '../components/PortalAccountFooter.jsx';
 import PortalAccountDetails from '../components/PortalAccountDetails.jsx';
-import AdminChangeToast from '../components/AdminChangeToast.jsx';
+import ConfirmDialog from '../components/ConfirmDialog.jsx';
+import { sortAcademicProgression } from '../lib/academicOrdering.js';
 import {
   Activity, Archive, BarChart3, Bell, BookOpen, Building2, CalendarDays,
   CheckCircle2, Clock3, CreditCard, Download, ExternalLink, Landmark,
@@ -117,9 +120,15 @@ function Overview() {
       countPayments(['failed'], schoolId),
       countSuccessfulProviderPayments('paystack', schoolId),
       countSuccessfulProviderPayments('opay', schoolId),
+      countSuccessfulProviderPayments('flutterwave', schoolId),
       fetchAllPages(trendQuery),
       activityQuery(),
-    ]).then(([activeItems, pendingCount, paidCount, failedCount, paystackCount, opayCount, payments, activityResult]) => {
+      fetchAllPages(() => {
+        let request = sb.from('payments').select('provider,fee_kobo').eq('status', 'success');
+        if (schoolId !== 'all') request = request.eq('school_id', schoolId);
+        return request;
+      }),
+    ]).then(([activeItems, pendingCount, paidCount, failedCount, paystackCount, opayCount, flutterwaveCount, payments, activityResult, feeRows]) => {
       if (!active) return;
       if (activityResult.error) throw activityResult.error;
 
@@ -147,7 +156,12 @@ function Overview() {
         pendingCount,
         paidCount,
         failedCount,
-        providerPayments: { paystack: paystackCount, opay: opayCount },
+        providerPayments: { paystack: paystackCount, opay: opayCount, flutterwave: flutterwaveCount },
+        providerFees: feeRows.reduce((totals, payment) => {
+          const provider = payment.provider || 'other';
+          totals[provider] = Number(totals[provider] || 0) + Number(payment.fee_kobo || 0);
+          return totals;
+        }, {}),
         trend,
         activity: activityResult.data || [],
       });
@@ -208,6 +222,7 @@ function Overview() {
   const providerRows = [
     { key: 'paystack', label: 'Paystack', count: dashboardData.providerPayments.paystack },
     { key: 'opay', label: 'OPay', count: dashboardData.providerPayments.opay },
+    { key: 'flutterwave', label: 'Flutterwave', count: dashboardData.providerPayments.flutterwave },
   ];
   const providerTotal = providerRows.reduce((total, entry) => total + entry.count, 0);
   let arcPosition = 0;
@@ -218,7 +233,7 @@ function Overview() {
   }).join(', ');
   const tiles = [
     { label: 'Total collected', value: naira(collectedKobo), detail: selectedSchool?.short_name || 'Across all institutions', icon: NairaIcon, tone: 'green' },
-    { label: "Swint' fee revenue", value: naira(Number(base?.fees_kobo || 0)), detail: 'Gross fees on successful payments · all institutions', icon: Percent, tone: 'green' },
+    { label: "Swint' fee revenue", value: naira(Number(base?.fees_kobo || 0)), detail: `Paystack ${naira(dashboardData.providerFees?.paystack || 0)} · Flutterwave ${naira(dashboardData.providerFees?.flutterwave || 0)} · OPay ${naira(dashboardData.providerFees?.opay || 0)}`, icon: Percent, tone: 'green' },
     { label: 'Confirmed payments', value: Number(paidTotal || 0).toLocaleString('en-NG'), detail: `${Number(studentTotal || 0).toLocaleString('en-NG')} student accounts`, icon: CheckCircle2, tone: 'mint' },
     { label: 'Active items & dues', value: dashboardData.activeItems.toLocaleString('en-NG'), detail: 'Open for payment', icon: BookOpen, tone: 'blue' },
     { label: 'Pending verifications', value: dashboardData.pendingCount.toLocaleString('en-NG'), detail: 'Initiated or awaiting confirmation', icon: Bell, tone: 'amber' },
@@ -245,7 +260,7 @@ function Overview() {
       </div>
       {showError && <p className="error" role="alert">{error}</p>}
       <div className="admin-kpis">{tiles.map(({ label, value, detail, icon: Icon, tone }) => (
-        <article className={`admin-kpi admin-kpi--${tone}`} key={label}>
+        <article className={`admin-kpi admin-kpi--${tone}${label === "Swint' fee revenue" ? ' admin-kpi--fee-breakdown' : ''}`} key={label}>
           <div className="admin-kpi-heading"><span>{label}</span><i><Icon size={19} aria-hidden="true" /></i></div>
           <b>{value}</b>
           <small>{detail}</small>
@@ -294,7 +309,7 @@ function Overview() {
             );
           })}
         </div>
-        {!providerTotal && <p className="empty">No confirmed payments through either provider yet.</p>}
+        {!providerTotal && <p className="empty">No confirmed payments through these providers yet.</p>}
       </section>
       <section className="admin-surface admin-activity-panel">
         <div className="admin-panel-heading admin-activity-heading">
@@ -442,6 +457,13 @@ function Schools() {
     setRows(merged);
   }, []);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    const channel = sb
+      .channel('admin-payments-live')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'payments' }, () => load())
+      .subscribe();
+    return () => { sb.removeChannel(channel); };
+  }, [load]);
   const add = async (e) => {
     e.preventDefault(); setErr(''); setMessage('');
     try {
@@ -578,7 +600,7 @@ function InstitutionBranding() {
   );
 }
 
-export function AcademicDirectory({ fixedSchoolId = '' }) {
+export function AcademicDirectory({ fixedSchoolId = '', allowCohortDelete = false }) {
   const [schools, setSchools] = useState([]);
   const [schoolId, setSchoolId] = useState('');
   const [units, setUnits] = useState(null);
@@ -595,6 +617,7 @@ export function AcademicDirectory({ fixedSchoolId = '' }) {
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [cohortDeleteTarget, setCohortDeleteTarget] = useState(null);
 
   useEffect(() => {
     let active = true;
@@ -662,7 +685,7 @@ export function AcademicDirectory({ fixedSchoolId = '' }) {
       setProgrammes([]);
       return;
     }
-    const rows = data || [];
+    const rows = sortAcademicProgression(data || []);
     setProgrammes(rows);
     setProgrammeId((current) => rows.some((row) => row.id === current) ? current : rows[0]?.id || '');
   }, [departmentId]);
@@ -677,7 +700,7 @@ export function AcademicDirectory({ fixedSchoolId = '' }) {
     if (loadError) {
       setError(`Could not load classes or cohorts: ${loadError.message}`);
       setCohorts([]);
-    } else setCohorts(data || []);
+    } else setCohorts(sortAcademicProgression(data || []));
   }, [programmeId]);
 
   useEffect(() => { loadCohorts(); }, [loadCohorts]);
@@ -793,6 +816,32 @@ export function AcademicDirectory({ fixedSchoolId = '' }) {
     }
   };
 
+  const confirmDeleteCohort = async () => {
+    if (!cohortDeleteTarget) return;
+    if (cohortDeleteTarget.step === 1) {
+      setCohortDeleteTarget({ ...cohortDeleteTarget, step: 2 });
+      return;
+    }
+
+    setError('');
+    setMessage('');
+    setBusy(true);
+    try {
+      const { error: deleteError } = await sb.rpc('super_admin_delete_unused_cohort', {
+        p_cohort_id: cohortDeleteTarget.id,
+      });
+      if (deleteError) throw deleteError;
+      setMessage(`"${cohortDeleteTarget.name}" was deleted.`);
+      setCohortDeleteTarget(null);
+      await loadCohorts();
+    } catch (deleteError) {
+      setError(`Could not delete "${cohortDeleteTarget.name}": ${deleteError.message}`);
+      setCohortDeleteTarget(null);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const selectedUnit = units?.find((unit) => unit.id === unitId);
   const selectedDepartment = departments?.find((department) => department.id === departmentId);
   const selectedProgramme = programmes?.find((programme) => programme.id === programmeId);
@@ -858,12 +907,28 @@ export function AcademicDirectory({ fixedSchoolId = '' }) {
                 <button className="btn btn-primary" disabled={busy}>Add class / cohort</button>
               </form>
               {cohorts === null ? <p role="status">Loading classes and cohorts...</p> : cohorts.length === 0 ? <Empty>No classes or cohorts have been added under this programme.</Empty> : (
-                <ul className="rows">{cohorts.map((cohort) => <li key={cohort.id}><span>{cohort.name}<small>{cohort.active ? 'Active' : 'Inactive'}</small></span><button className="btn btn-ghost btn-sm" type="button" disabled={busy} onClick={() => changeDirectoryStatus('academic_cohorts', cohort, loadCohorts)}>{cohort.active ? 'Deactivate' : 'Reactivate'}</button></li>)}</ul>
+                <ul className="rows">{cohorts.map((cohort) => <li key={cohort.id}><span>{cohort.name}<small>{cohort.active ? 'Active' : 'Inactive'}</small></span><span className="academic-directory-actions">
+                  {allowCohortDelete && <button className="linkbtn" type="button" disabled={busy} onClick={() => setCohortDeleteTarget({ ...cohort, step: 1 })}>Delete</button>}
+                  <button className="btn btn-ghost btn-sm" type="button" disabled={busy} onClick={() => changeDirectoryStatus('academic_cohorts', cohort, loadCohorts)}>{cohort.active ? 'Deactivate' : 'Reactivate'}</button>
+                </span></li>)}</ul>
               )}
             </>
           )}
         </>
       )}
+      {allowCohortDelete && <ConfirmDialog
+        open={Boolean(cohortDeleteTarget)}
+        title={cohortDeleteTarget?.step === 2 ? 'Confirm cohort deletion' : 'Review cohort deletion'}
+        message={cohortDeleteTarget?.step === 2
+          ? `Permanently delete "${cohortDeleteTarget.name}"? Cohorts with linked records cannot be deleted.`
+          : `Delete "${cohortDeleteTarget?.name}"? This can only be done when the cohort has no linked records.`}
+        confirmLabel={cohortDeleteTarget?.step === 2 ? 'Delete cohort' : 'Continue'}
+        busyLabel="Deleting..."
+        cancelLabel="Keep cohort"
+        busy={busy}
+        onConfirm={confirmDeleteCohort}
+        onCancel={() => setCohortDeleteTarget(null)}
+      />}
     </section>
   );
 }
@@ -901,7 +966,7 @@ function Payments() {
       </section>
       <section className="admin-payment-section admin-payment-section-latest">
         <h2>Latest payments</h2>
-        {log === null ? <p>Loading...</p> : log.length === 0 ? <Empty>No payments yet.</Empty> : <Table head={['Transaction', 'Paid', 'Payer ID', 'Paid to (ID)', 'Method', 'Amount', 'Fee', 'Seconds on page']}>{log.map((p) => (
+        {log === null ? <p>Loading...</p> : log.length === 0 ? <Empty>No payments yet.</Empty> : <Table className="admin-payment-section-latest" head={['Transaction', 'Paid', 'Payer ID', 'Paid to (ID)', 'Method', 'Amount', 'Fee', 'Seconds on page']}>{log.map((p) => (
           <tr key={p.tx_code}><td className="mono">{p.tx_code}</td><td>{when(p.paid_at)}</td><td className="mono">{p.payer_id}</td><td className="mono">{p.payee_id}</td><td><PaymentProviderLogo provider={p.provider} className="payment-provider-logo--compact" /></td><td className="currency">{naira(p.total_kobo)}</td><td className="currency">{naira(p.fee_kobo)}</td><td>{p.seconds_on_gateway ?? '-'}</td></tr>))}</Table>}
       </section>
     </div>
@@ -1007,6 +1072,8 @@ function PaymentMethods() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [credentialStatus, setCredentialStatus] = useState(null);
+  const [credentialStatusError, setCredentialStatusError] = useState('');
 
   useEffect(() => {
     sb.from('platform_settings').select('value').eq('key', 'payments').maybeSingle()
@@ -1014,10 +1081,16 @@ function PaymentMethods() {
         if (loadError || !data) setError(`Could not load payment methods${loadError ? `: ${loadError.message}` : '. Apply migration 016 first.'}`);
         else setSettings(data.value);
       });
+    invokeFunction('gateway-admin', { action: 'status' })
+      .then((result) => {
+        setCredentialStatus(result.credentials);
+        setCredentialStatusError('');
+      })
+      .catch((statusError) => setCredentialStatusError(`Could not check server credential status: ${statusError.message}`));
   }, []);
 
-  const toggleOpay = async () => {
-    const next = { ...settings, opay_enabled: !settings.opay_enabled };
+  const toggleProvider = async (key, label) => {
+    const next = { ...settings, [key]: settings[key] !== true };
     setBusy(true);
     setError('');
     setMessage('');
@@ -1025,15 +1098,25 @@ function PaymentMethods() {
       value: next,
       updated_at: new Date().toISOString(),
     }).eq('key', 'payments').select('value').single();
-    if (saveError) setError(`Could not update OPay availability: ${saveError.message}`);
+    if (saveError) setError(`Could not update ${label} availability: ${saveError.message}`);
     else {
       setSettings(data.value);
-      setMessage(next.opay_enabled
-        ? 'OPay is enabled for new payment checkouts.'
-        : 'OPay is disabled for new payment checkouts. Existing payment attempts can still settle.');
+      setMessage(next[key]
+        ? `${label} is enabled for new payment checkouts.`
+        : `${label} is disabled for new payment checkouts. Existing payment attempts can still settle.`);
     }
     setBusy(false);
   };
+
+  const providers = [
+    { key: 'paystack_enabled', id: 'paystack', label: 'Paystack', kind: 'PRIMARY CHECKOUT', description: 'Routes each payment to the collector’s Paystack subaccount.', routing: "Collector's Paystack subaccount" },
+    { key: 'opay_enabled', id: 'opay', label: 'OPay', kind: 'OPTIONAL CHECKOUT', description: 'Students can choose OPay for new payment checkouts; settlements are paid out later.', routing: 'Platform balance and manual payout' },
+    { key: 'flutterwave_enabled', id: 'flutterwave', label: 'Flutterwave', kind: 'OPTIONAL CHECKOUT', description: 'Routes payments to the collector’s Flutterwave subaccount. Requires server-side Flutterwave credentials.', routing: "Collector's Flutterwave subaccount" },
+  ];
+  const isEnabled = (key) => key === 'paystack_enabled'
+    ? settings?.[key] !== false
+    : settings?.[key] === true;
+  const enabledCount = providers.filter((provider) => isEnabled(provider.key)).length;
 
   return (
     <div className="admin-payment-methods">
@@ -1045,54 +1128,49 @@ function PaymentMethods() {
         </div>
         <div className="admin-payment-count" aria-live="polite">
           <span>Available providers</span>
-          <b>{settings ? `${1 + Number(settings.opay_enabled)} / 2` : '—'}</b>
-          <small>{settings ? 'of 2 supported methods' : 'Waiting for settings'}</small>
+          <b>{settings ? `${enabledCount} / ${providers.length}` : '—'}</b>
+          <small>{settings ? 'of 3 supported methods' : 'Waiting for settings'}</small>
         </div>
       </section>
 
       <div className="admin-payment-provider-grid">
-        <article className="admin-payment-provider admin-payment-provider--paystack">
-          <header className="admin-payment-provider-header">
-            <PaymentProviderLogo provider="paystack" />
-            <span className="admin-payment-status is-enabled"><i />Available</span>
-          </header>
-          <div className="admin-payment-provider-intro">
-            <p className="admin-overline">PRIMARY CHECKOUT</p>
-            <h3>Paystack</h3>
-            <p>Available for new payments. Paystack subaccounts route each payment to the selected collector.</p>
-          </div>
-          <dl className="admin-payment-details">
-            <div><dt>Availability</dt><dd>On for new checkouts</dd></div>
-            <div><dt>Payment routing</dt><dd>Selected collector's subaccount</dd></div>
-          </dl>
-        </article>
-
-        <article className="admin-payment-provider admin-payment-provider--opay">
-          <header className="admin-payment-provider-header">
-            <PaymentProviderLogo provider="opay" />
-            <span className={`admin-payment-status ${settings ? settings.opay_enabled ? 'is-enabled' : 'is-paused' : 'is-loading'}`}><i />{settings ? settings.opay_enabled ? 'Enabled' : 'Paused' : 'Loading'}</span>
-          </header>
-          <div className="admin-payment-provider-intro">
-            <p className="admin-overline">OPTIONAL CHECKOUT</p>
-            <h3>OPay</h3>
-            <p>{settings?.opay_enabled ? 'Students can choose OPay for new payment checkouts.' : 'OPay is unavailable for new checkouts while paused.'}</p>
-          </div>
-          <div className="admin-payment-toggle-row">
-            <div><b>Allow new OPay checkouts</b><small>Existing attempts and callbacks can still settle.</small></div>
-            <button type="button" role="switch" aria-label="Enable OPay payments" aria-checked={settings?.opay_enabled === true}
-              className={'fee-toggle' + (settings?.opay_enabled ? ' on' : '')} onClick={toggleOpay} disabled={busy || !settings}>
-              <span className="knob" />
-            </button>
-          </div>
-          <p className="admin-payment-toggle-hint">Turning OPay off prevents students from starting new OPay checkouts, including for items that previously accepted it.</p>
-        </article>
+        {providers.map((provider) => {
+          const enabled = isEnabled(provider.key);
+          return (
+            <article className={`admin-payment-provider admin-payment-provider--${provider.id}`} key={provider.id}>
+              <header className="admin-payment-provider-header">
+                <PaymentProviderLogo provider={provider.id} />
+                <span className={`admin-payment-status ${settings ? enabled ? 'is-enabled' : 'is-paused' : 'is-loading'}`}><i />{settings ? enabled ? 'Enabled' : 'Paused' : 'Loading'}</span>
+              </header>
+              <div className="admin-payment-provider-intro">
+                <p className="admin-overline">{provider.kind}</p>
+                <h3>{provider.label}</h3>
+                <p>{provider.description}</p>
+              </div>
+              <dl className="admin-payment-details">
+                <div><dt>Availability</dt><dd>{settings ? enabled ? 'On for new checkouts' : 'Paused for new checkouts' : 'Loading settings'}</dd></div>
+                <div><dt>Server credentials</dt><dd>{credentialStatus ? credentialStatus[provider.id] ? 'Configured' : 'Missing' : 'Checking'}</dd></div>
+                <div><dt>Payment routing</dt><dd>{provider.routing}</dd></div>
+              </dl>
+              <div className="admin-payment-toggle-row">
+                <div><b>Allow new {provider.label} checkouts</b><small>Existing attempts and callbacks can still settle.</small></div>
+                <button type="button" role="switch" aria-label={`Enable ${provider.label} payments`} aria-checked={enabled}
+                  className={'fee-toggle' + (enabled ? ' on' : '')} onClick={() => toggleProvider(provider.key, provider.label)} disabled={busy || !settings}>
+                  <span className="knob" />
+                </button>
+              </div>
+              <p className="admin-payment-toggle-hint">Turning {provider.label} off prevents new checkouts with this method, including for items that previously accepted it.</p>
+            </article>
+          );
+        })}
       </div>
 
       <section className="admin-payment-notice">
         <CheckCircle2 size={20} aria-hidden="true" />
-        <div><b>Changes apply to new payment attempts.</b><p>Turning OPay off does not cancel checkouts already started or stop callbacks from settling existing payments.</p></div>
+        <div><b>Changes apply to new payment attempts.</b><p>Turning a provider off does not cancel checkouts already started or stop callbacks from settling existing payments. API keys and webhook secrets are stored server-side in Supabase Edge Function Secrets; Swint never displays or stores their values.</p></div>
       </section>
       {error && <p className="error" role="alert">{error}</p>}
+      {credentialStatusError && <p className="error" role="alert">{credentialStatusError}</p>}
       {message && <p className="ok" role="status">{message}</p>}
     </div>
   );
@@ -1110,6 +1188,17 @@ function SiteSettings() {
   const [testimonialError, setTestimonialError] = useState('');
   const [testimonialMessage, setTestimonialMessage] = useState('');
   const [story, setStory] = useState({ quote: '', display_name: '', role: 'Student', institution: '', consent_confirmed: false });
+  const [announcementSchools, setAnnouncementSchools] = useState([]);
+  const [announcementForm, setAnnouncementForm] = useState({
+    body: '',
+    scope: 'all',
+    target_role: 'student',
+    target_school_id: '',
+    recipient_email: '',
+  });
+  const [announcementBusy, setAnnouncementBusy] = useState(false);
+  const [announcementMessage, setAnnouncementMessage] = useState('');
+  const [announcementError, setAnnouncementError] = useState('');
 
   useEffect(() => {
     setForm(settings);
@@ -1135,6 +1224,14 @@ function SiteSettings() {
   }, []);
 
   useEffect(() => { loadTestimonials(); }, [loadTestimonials]);
+
+  useEffect(() => {
+    sb.from('schools').select('id,short_name,name').eq('active', true).order('short_name')
+      .then(({ data, error: loadError }) => {
+        if (loadError) setAnnouncementError(`Could not load institutions: ${loadError.message}`);
+        else setAnnouncementSchools(data || []);
+      });
+  }, []);
 
   const updateSocial = (key, value) => setForm((current) => ({ ...current, socials: { ...current.socials, [key]: value } }));
   const uploadIllustration = async (slot, event) => {
@@ -1297,6 +1394,52 @@ function SiteSettings() {
     }
   };
 
+  const publishAnnouncement = async (event) => {
+    event.preventDefault();
+    setAnnouncementError('');
+    setAnnouncementMessage('');
+    const body = announcementForm.body.trim();
+    if (!body) {
+      setAnnouncementError('Enter announcement content.');
+      return;
+    }
+    const needsSchool = announcementForm.scope === 'institution'
+      || (announcementForm.scope === 'role' && announcementForm.target_role !== 'super_admin');
+    if (needsSchool && !announcementForm.target_school_id) {
+      setAnnouncementError('Choose an institution.');
+      return;
+    }
+    if (announcementForm.scope === 'user' && !announcementForm.recipient_email.trim()) {
+      setAnnouncementError('Enter the account email.');
+      return;
+    }
+    setAnnouncementBusy(true);
+    try {
+      const { data: announcementId, error: publishError } = await sb.rpc('create_platform_announcement', {
+        p_title: 'Important Notice',
+        p_body: body,
+        p_scope: announcementForm.scope,
+        p_target_role: announcementForm.scope === 'role' ? announcementForm.target_role : null,
+        p_target_school_id: needsSchool ? announcementForm.target_school_id : null,
+        p_recipient_email: announcementForm.scope === 'user' ? announcementForm.recipient_email.trim() : null,
+      });
+      if (publishError) throw publishError;
+      setAnnouncementForm((current) => ({ ...current, body: '', recipient_email: '' }));
+      setAnnouncementMessage('Announcement published.');
+      if (announcementId) {
+        try {
+          await invokeFunction('send-notifications', { announcement_id: announcementId });
+        } catch (pushError) {
+          console.warn('Announcement published, but push delivery was unavailable:', pushError);
+        }
+      }
+    } catch (publishError) {
+      setAnnouncementError(`Could not publish announcement: ${publishError.message}`);
+    } finally {
+      setAnnouncementBusy(false);
+    }
+  };
+
   const addTestimonial = async (event) => {
     event.preventDefault();
     setTestimonialError('');
@@ -1427,6 +1570,46 @@ function SiteSettings() {
       </section>
 
       <section className="panel">
+        <h2>Publish announcement</h2>
+        <p className="note">Publish the Important Notice shown to users in Alerts.</p>
+        <form className="stack" onSubmit={publishAnnouncement}>
+          <label className="field">
+            <span>Audience</span>
+            <PillSelect className="input" value={announcementForm.scope} onChange={(event) => setAnnouncementForm((current) => ({ ...current, scope: event.target.value }))}>
+              <option value="all">All accounts</option>
+              <option value="institution">An institution</option>
+              <option value="role">A role</option>
+              <option value="user">One account</option>
+            </PillSelect>
+          </label>
+          {(announcementForm.scope === 'institution' || (announcementForm.scope === 'role' && announcementForm.target_role !== 'super_admin')) && (
+            <label className="field">
+              <span>Institution</span>
+              <PillSelect className="input" value={announcementForm.target_school_id} onChange={(event) => setAnnouncementForm((current) => ({ ...current, target_school_id: event.target.value }))} required>
+                <option value="">Choose an institution</option>
+                {announcementSchools.map((school) => <option key={school.id} value={school.id}>{school.short_name} · {school.name}</option>)}
+              </PillSelect>
+            </label>
+          )}
+          {announcementForm.scope === 'role' && (
+            <label className="field">
+              <span>Role</span>
+              <PillSelect className="input" value={announcementForm.target_role} onChange={(event) => setAnnouncementForm((current) => ({ ...current, target_role: event.target.value, target_school_id: event.target.value === 'super_admin' ? '' : current.target_school_id }))}>
+                {['student', 'lecturer', 'institution_admin', 'super_admin'].map((role) => <option key={role} value={role}>{role.replaceAll('_', ' ')}</option>)}
+              </PillSelect>
+            </label>
+          )}
+          {announcementForm.scope === 'user' && (
+            <label className="field"><span>Account email</span><input className="input" type="email" autoComplete="email" placeholder="name@example.com" value={announcementForm.recipient_email} onChange={(event) => setAnnouncementForm((current) => ({ ...current, recipient_email: event.target.value }))} required /></label>
+          )}
+          <label className="field"><span>Announcement message ({announcementForm.body.length}/10,000 characters)</span><textarea className="input area publish-announcement-textarea" rows="5" maxLength={10000} placeholder="Write the announcement message" value={announcementForm.body} onChange={(event) => setAnnouncementForm((current) => ({ ...current, body: event.target.value }))} required /></label>
+          {announcementError && <p className="error" role="alert">{announcementError}</p>}
+          {announcementMessage && <p className="ok" role="status">{announcementMessage}</p>}
+          <button className="btn btn-primary publish-announcement-button" type="submit" disabled={announcementBusy}>{announcementBusy ? 'Publishing...' : 'Publish announcement'}</button>
+        </form>
+      </section>
+
+      <section className="panel">
         <h2>Campus testimonials</h2>
         <p className="note">Add real quotes only. New entries stay unpublished until you choose to publish them.</p>
         <form className="stack testimonial-admin-form" onSubmit={addTestimonial}>
@@ -1467,8 +1650,8 @@ function UserManagement() {
 
   const load = useCallback(async () => {
     setError('');
-    const peopleResult = await sb.from('profiles').select('id,full_name,email,role,approved,disabled_at,school_id,school:schools(short_name,name)')
-      .in('role', ['student', 'lecturer']).order('full_name');
+    const peopleResult = await sb.from('profiles').select('id,display_name,full_name,email,role,approved,disabled_at,school_id,school:schools(short_name,name)')
+      .in('role', ['student', 'lecturer', 'institution_admin', 'general_course_rep', 'non_academic_staff']).order('display_name');
     if (peopleResult.error) {
       const loadError = peopleResult.error;
       console.error('Could not load account administration:', loadError);
@@ -1489,7 +1672,7 @@ function UserManagement() {
     setMessage('');
     try {
       await rpc('admin_set_account_enabled', { p_profile_id: person.id, p_enabled: enabled });
-      setMessage(`${person.full_name}'s account is ${enabled ? 'enabled' : 'disabled'}.`);
+      setMessage(`${person.display_name || person.full_name}'s account is ${enabled ? 'enabled' : 'disabled'}.`);
       await load();
     } catch (actionError) {
       setError(`Could not ${enabled ? 'enable' : 'disable'} the account: ${actionError.message}`);
@@ -1500,7 +1683,7 @@ function UserManagement() {
 
   const permanentlyDeleteAccount = async (person) => {
     const confirmed = window.confirm(
-      `Permanently remove ${person.full_name} (${person.email}) and their linked Swint' courses, items, payout details, and payment history from Supabase? This cannot be undone. Delete their Firebase Authentication account separately before continuing.`,
+      `Permanently remove ${person.display_name || person.full_name} (${person.email}) and their linked Swint' courses, items, payout details, and payment history from Supabase? This cannot be undone. Delete their Firebase Authentication account separately before continuing.`,
     );
     if (!confirmed) return;
     setError('');
@@ -1508,7 +1691,7 @@ function UserManagement() {
     setBusy(person.id);
     try {
       await invokeFunction('admin-delete-account', { profile_id: person.id });
-      setMessage(`${person.full_name}'s profile and linked Swint' data were permanently deleted from Supabase. Firebase Authentication is managed separately.`);
+      setMessage(`${person.display_name || person.full_name}'s profile and linked Swint' data were permanently deleted from Supabase. Firebase Authentication is managed separately.`);
       await load();
     } catch (deleteError) {
       try {
@@ -1523,24 +1706,27 @@ function UserManagement() {
   };
 
   return (
-    <section className="panel">
-      <h2>Student and lecturer accounts</h2>
-      <p className="note">Institution changes for students and lecturers are handled from an open complaint in Support. Disabling blocks new sessions while retaining data. Permanent deletion removes the Supabase profile, payout details, linked courses, items, photos, and Swint' payment records. Delete the user's Firebase Authentication account separately. Deletion is blocked while payments are pending or flagged, or an OPay payout is unpaid. It does not reverse payments or erase records held by payment providers.</p>
-      {error && <p className="error" role="alert">{error}</p>}
-      {message && <p className="ok" role="status">{message}</p>}
-      {people === null ? <p role="status">Loading accounts...</p> : people.length === 0 ? <Empty>No student or lecturer accounts were found.</Empty> : (
-        <Table className="people-management-table" head={['Person', 'Institution', 'Access', 'Permanent deletion']}>
-          {people.map((person) => (
-            <tr key={person.id}>
-              <td data-label="Person"><div><b>{person.full_name}</b><br /><small>{person.email}</small><br /><small>{person.role}{person.role === 'lecturer' && !person.approved ? ' · awaiting approval' : ''}</small></div></td>
-              <td data-label="Institution"><div>{person.school?.short_name || 'No institution'}<br /><small>{person.school?.name}</small></div></td>
-              <td data-label="Access"><button className={`btn btn-sm ${person.disabled_at ? 'btn-ghost' : 'btn-primary'} people-action-button`} disabled={busy === person.id} onClick={() => toggleAccount(person)}>{person.disabled_at ? 'Enable access' : 'Disable access'}</button></td>
-              <td data-label="Permanent deletion"><button className="btn btn-ghost btn-sm danger-button people-action-button" disabled={Boolean(busy)} onClick={() => permanentlyDeleteAccount(person)}>{busy === person.id ? 'Deleting...' : 'Permanently delete'}</button></td>
-            </tr>
-          ))}
-        </Table>
-      )}
-    </section>
+    <div className="stack">
+      <InstitutionAdminInvites />
+      <section className="panel">
+        <h2>People management</h2>
+        <p className="note">Manage students, lecturers, Institution Admins, General Course Reps, and non-academic staff in one place. Disabling blocks new sessions while retaining data. Permanent deletion is available for every non-Super Admin account; it removes the Supabase profile and linked Swint' records, but not the Firebase Authentication account or provider-side payments. Pending, flagged, or unpaid payouts block deletion.</p>
+        {error && <p className="error" role="alert">{error}</p>}
+        {message && <p className="ok" role="status">{message}</p>}
+        {people === null ? <p role="status">Loading accounts...</p> : people.length === 0 ? <Empty>No accounts were found.</Empty> : (
+          <Table className="people-management-table" head={['Person', 'Institution', 'Access', 'Permanent deletion']}>
+            {people.map((person) => (
+              <tr key={person.id}>
+                <td data-label="Person"><div><b>{person.display_name || person.full_name}</b><br /><small>{person.email}</small><br /><small>{person.role.replaceAll('_', ' ')}{person.role === 'lecturer' && !person.approved ? ' · awaiting approval' : ''}</small></div></td>
+                <td data-label="Institution"><div>{person.school?.short_name || 'No institution'}<br /><small>{person.school?.name}</small></div></td>
+                <td data-label="Access"><button className={`btn btn-sm ${person.disabled_at ? 'btn-ghost' : 'btn-primary'} people-action-button`} disabled={Boolean(busy)} onClick={() => toggleAccount(person)}>{person.disabled_at ? 'Enable access' : 'Disable access'}</button></td>
+                <td data-label="Permanent deletion"><button className="btn btn-ghost btn-sm danger-button people-action-button" disabled={Boolean(busy)} onClick={() => permanentlyDeleteAccount(person)}>{busy === person.id ? 'Deleting...' : 'Permanently delete'}</button></td>
+              </tr>
+            ))}
+          </Table>
+        )}
+      </section>
+    </div>
   );
 }
 
@@ -1779,7 +1965,7 @@ function ActivityCleanup() {
       {message && <p className="ok" role="status">{message}</p>}
       <div className="activity-cleanup-reset">
         <h3>Reset the entire test environment</h3>
-        <p className="note">This permanently deletes every non-Super-Admin Firebase account and Swint' profile, all payments and activity, and the current academic directory. It keeps all Super Admin accounts, institutions, site settings, and testimonials, then restores editable test-starter faculties, departments, programmes, and cohorts for 20 universities and 10 polytechnics. Paystack, OPay, and bank records are not reversed or deleted. The Supabase Edge Function needs Firebase service-account credentials (`FIREBASE_SERVICE_ACCOUNT_JSON`, or `FIREBASE_SERVICE_ACCOUNT_EMAIL` plus `FIREBASE_SERVICE_ACCOUNT_PRIVATE_KEY`); keep them server-side, never in the client app.</p>
+        <p className="note">This permanently deletes every non-Super-Admin Firebase account and Swint' profile, all payments and activity, and the current academic directory. It keeps all Super Admin accounts, institutions, site settings, and testimonials, then restores editable test-starter faculties, departments, programmes, and cohorts for 20 universities and 10 polytechnics. Paystack, OPay, Flutterwave, and bank records are not reversed or deleted. The Supabase Edge Function needs Firebase service-account credentials (`FIREBASE_SERVICE_ACCOUNT_JSON`, or `FIREBASE_SERVICE_ACCOUNT_EMAIL` plus `FIREBASE_SERVICE_ACCOUNT_PRIVATE_KEY`); keep them server-side, never in the client app.</p>
         <form className="activity-cleanup-form" onSubmit={resetTestingData}>
           <label className="field" htmlFor="full-test-reset-confirmation">
             <span>Type RESET SWINT TEST DATA to confirm</span>
@@ -1846,7 +2032,7 @@ function AdminAlerts({ onNavigate }) {
         sb.from('payments').select('id', { count: 'exact', head: true }).in('status', ['pending', 'initiated']),
         sb.from('payments').select('id', { count: 'exact', head: true }).not('flag', 'is', null),
         sb.from('profiles').select('id', { count: 'exact', head: true }).eq('role', 'lecturer').eq('approved', false),
-        sb.from('support_requests').select('id', { count: 'exact', head: true }).eq('status', 'open'),
+        sb.from('support_requests').select('id', { count: 'exact', head: true }).eq('status', 'open').is('recipient_id', null),
         rpc('admin_held'),
       ]);
       const failedQuery = [pendingPayments, flaggedPayments, pendingLecturers, openSupport].find((result) => result.error);
@@ -1967,7 +2153,7 @@ function CourseRepDues() {
       const profileIds = [...new Set(requests.flatMap((request) => [request.created_by, request.rep_reviewed_by]).filter(Boolean))];
       let profileMap = {};
       if (profileIds.length) {
-        const people = await fetchAllPages(() => sb.from('profiles').select('id,full_name,email').in('id', profileIds));
+        const people = await fetchAllPages(() => sb.from('profiles').select('id,display_name,full_name,email').in('id', profileIds));
         profileMap = Object.fromEntries(people.map((person) => [person.id, person]));
       }
       setProfiles(profileMap);
@@ -2011,7 +2197,7 @@ function CourseRepDues() {
     const text = [
       row.title, row.description, row.course?.code, row.course?.title,
       row.school?.name, row.school?.short_name, row.programme?.name, row.cohort?.name,
-      profiles[row.created_by]?.full_name, profiles[row.created_by]?.email,
+      profiles[row.created_by]?.display_name, profiles[row.created_by]?.full_name, profiles[row.created_by]?.email,
     ].filter(Boolean).join(' ').toLowerCase();
     return text.includes(query.trim().toLowerCase());
   });
@@ -2067,9 +2253,9 @@ function CourseRepDues() {
                   <span><b>Course</b>{[item.course?.code, item.course?.title].filter(Boolean).join(' · ') || 'Unavailable'}</span>
                   <span><b>Programme / cohort</b>{[item.programme?.name, item.cohort?.name].filter(Boolean).join(' · ') || 'Unavailable'}</span>
                   <span><b>Institution</b>{item.school?.short_name || item.school?.name || 'Unavailable'}</span>
-                  <span><b>Submitted by</b>{rep?.full_name || rep?.email || 'Course rep'}{rep?.email && rep.full_name ? ` · ${rep.email}` : ''}</span>
+                  <span><b>Submitted by</b>{rep?.display_name || rep?.full_name || rep?.email || 'Course rep'}{rep?.email && (rep.display_name || rep.full_name) ? ` · ${rep.email}` : ''}</span>
                   <span><b>Submitted</b>{when(item.created_at)}</span>
-                  {item.rep_reviewed_at && <span><b>Reviewed</b>{when(item.rep_reviewed_at)}{reviewer?.full_name ? ` · ${reviewer.full_name}` : ''}</span>}
+                  {item.rep_reviewed_at && <span><b>Reviewed</b>{when(item.rep_reviewed_at)}{reviewer?.display_name || reviewer?.full_name ? ` · ${reviewer.display_name || reviewer.full_name}` : ''}</span>}
                 </div>
                 {item.rep_review_note && <p className="admin-rep-dues-review-note"><b>Review note:</b> {item.rep_review_note}</p>}
                 {item.rep_approval_status === 'pending' && (
@@ -2102,45 +2288,48 @@ const ADMIN_SECTIONS = [
   { key: 'Fees', label: "Swint' Fee", icon: Percent },
   { key: 'Payment methods', label: 'Payment Methods', icon: Wallet },
   { key: 'Lecturers', label: 'Lecturer Approvals', icon: UserCheck },
-  { key: 'Institution admins', label: 'Institution Admins', icon: ShieldCheck },
+  { key: 'General course reps', label: 'General Course Reps', icon: Users },
   { key: 'People', label: 'People Management', icon: Users },
   { key: 'Archived items', label: 'Archived Items', icon: Archive },
   { key: 'Activity cleanup', label: 'Activity Cleanup', icon: Activity },
   { key: 'Support', label: 'Support Inbox', icon: MessageSquare },
+  { key: 'Chats', label: 'Chats', icon: MessageSquare },
   { key: 'Site settings', label: 'Site Settings', icon: Settings },
 ];
 
 export default function Admin() {
-  const [tab, setTab] = useState('Overview');
-  const navigation = usePortalNavigation(tab, setTab);
-  const [sidebarOpen, setSidebarOpen] = useState(false);
   const { profile, user } = useAuth();
+  const [tab, setTab] = useState(() => sessionStorage.getItem(`swint:${profile?.id || 'super-admin'}:admin-tab`) || 'Overview');
+  const navigation = usePortalNavigation(tab, setTab, `swint:${profile?.id || 'super-admin'}:admin-tab`);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const views = {
     Overview,
     'Platform Analytics': PlatformAnalytics,
     Schools,
     'Institution branding': InstitutionBranding,
-    'Academic directory': AcademicDirectory,
+    'Academic directory': () => <AcademicDirectory allowCohortDelete />,
     Classes,
     Payments,
     'Course rep dues': CourseRepDues,
     Fees,
     'Payment methods': PaymentMethods,
     Lecturers: LecturerApprovals,
-    'Institution admins': InstitutionAdminInvites,
+    'General course reps': GeneralCourseRepInvites,
     People: UserManagement,
     'Archived items': ArchivedItems,
     'Activity cleanup': ActivityCleanup,
     Support: () => <SupportInbox adminMode onNavigate={navigation.navigate} />,
+    Chats: AdminChats,
     'Site settings': SiteSettings,
     'My Account': () => <PortalAccountDetails profile={profile} user={user} roleLabel="Super Admin" showSecuritySummary />,
   };
   const View = views[tab];
   const currentSection = ADMIN_SECTIONS.find((section) => section.key === tab) || (tab === 'My Account' ? { label: 'My Account' } : ADMIN_SECTIONS[0]);
-  const firstName = (profile?.full_name || 'Admin').trim().split(/\s+/)[0] || 'Admin';
+  const displayName = profileDisplayName(profile) || 'Admin';
+  const firstName = displayName.trim().split(/\s+/)[0] || 'Admin';
   const hour = new Date().getHours();
   const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
-  const initials = (profile?.full_name || 'Admin').trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase();
+  const initials = displayName.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase();
 
   return (
     <div className={`dashboard-page dashboard-page--white admin-workspace${sidebarOpen ? ' admin-sidebar-open' : ''}`}>
@@ -2190,7 +2379,7 @@ export default function Admin() {
             <AdminAlerts onNavigate={navigation.navigate} />
             <div className="admin-profile">
               <span className="admin-avatar">{initials}</span>
-              <span><b>{profile?.full_name || 'Admin'}</b></span>
+              <span><b>{displayName}</b></span>
               <span className="admin-role-indicator"><ShieldCheck size={14} aria-hidden="true" />Super Admin</span>
             </div>
           </div>
@@ -2207,7 +2396,6 @@ export default function Admin() {
           <div className="admin-content"><View /></div>
         </main>
       </div>
-      <AdminChangeToast />
       <SupportAgentButton onClick={() => { navigation.navigate('Support'); setSidebarOpen(false); }} />
     </div>
   );

@@ -1,6 +1,13 @@
 import { db, handler, HttpError, json, requireUser } from '../_shared/util.ts';
 
 const IMAGE_BUCKET = 'item-images';
+const DELETABLE_PROFILE_ROLES = new Set([
+  'student',
+  'lecturer',
+  'institution_admin',
+  'general_course_rep',
+  'non_academic_staff',
+]);
 
 function itemImagePath(url: string) {
   try {
@@ -100,8 +107,8 @@ Deno.serve(handler(async (req) => {
     throw new HttpError(502, 'Could not load the selected account from Supabase. No deletion was started; check your connection and retry.');
   }
   if (targetError) throw new HttpError(500, `Could not load the target account: ${targetError.message}`);
-  if (!target || !['student', 'lecturer'].includes(target.role)) {
-    throw new HttpError(404, 'Student or lecturer account not found.');
+  if (!target || !DELETABLE_PROFILE_ROLES.has(target.role)) {
+    throw new HttpError(404, 'Account not found or cannot be managed.');
   }
 
   const imagePaths = await getLinkedImagePaths(profileId);

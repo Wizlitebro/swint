@@ -3,6 +3,7 @@ import PillSelect from './PillSelect.jsx';
 import { useAuth } from '../auth.jsx';
 import { sb } from '../supabase';
 import ConfirmDialog from './ConfirmDialog.jsx';
+import { sortAcademicProgression } from '../lib/academicOrdering.js';
 
 export default function LecturerAcademicDirectory() {
   const { profile } = useAuth();
@@ -47,7 +48,7 @@ export default function LecturerAcademicDirectory() {
     const { data, error: loadError } = await sb.from('academic_programmes')
       .select('id,name,active').eq('department_id', departmentId).order('name');
     if (loadError) { setError(`Could not load programmes: ${loadError.message}`); return; }
-    const rows = data || [];
+    const rows = sortAcademicProgression(data || []);
     setProgrammes(rows);
     setProgrammeId((current) => rows.some((row) => row.id === current) ? current : rows[0]?.id || '');
   }, [departmentId]);
@@ -57,7 +58,7 @@ export default function LecturerAcademicDirectory() {
     const { data, error: loadError } = await sb.from('academic_cohorts')
       .select('id,name,active').eq('programme_id', programmeId).order('name');
     if (loadError) { setError(`Could not load classes or cohorts: ${loadError.message}`); return; }
-    setCohorts(data || []);
+    setCohorts(sortAcademicProgression(data || []));
   }, [programmeId]);
 
   useEffect(() => { loadUnits(); }, [loadUnits]);

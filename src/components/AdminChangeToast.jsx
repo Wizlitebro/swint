@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, X } from 'lucide-react';
+import { Check, X } from 'lucide-react';
 
 export default function AdminChangeToast() {
   const [toast, setToast] = useState(null);
@@ -25,7 +25,10 @@ export default function AdminChangeToast() {
 
     const observer = new MutationObserver((mutations) => {
       for (const mutation of mutations) {
-        const nodes = [...mutation.addedNodes, ...(mutation.type === 'characterData' ? [mutation.target] : [])];
+        const nodes = [
+          ...mutation.addedNodes,
+          ...(mutation.type === 'characterData' ? [mutation.target.parentElement] : []),
+        ];
         for (const node of nodes) {
           if (!(node instanceof HTMLElement)) continue;
           const status = node.matches?.('.ok[role="status"]') ? node : node.querySelector?.('.ok[role="status"]');
@@ -57,7 +60,7 @@ export default function AdminChangeToast() {
       role="status"
       aria-live="polite"
     >
-      <span className="admin-change-toast-icon"><CheckCircle2 size={20} strokeWidth={2} aria-hidden="true" /></span>
+      <span className="admin-change-toast-icon"><Check size={24} strokeWidth={3} aria-hidden="true" /></span>
       <p>{toast.text}</p>
       <button type="button" onClick={dismiss} aria-label="Dismiss change notification">
         <X size={16} aria-hidden="true" />

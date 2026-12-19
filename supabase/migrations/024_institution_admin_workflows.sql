@@ -184,7 +184,7 @@ begin
       'open_support', (
         select count(*) from public.support_requests sr
         join public.profiles p on p.id = sr.sender_id
-        where p.school_id = s.id and sr.status = 'open'
+        where p.school_id = s.id and sr.status = 'open' and sr.recipient_id is null
       )
     )
     from public.schools s

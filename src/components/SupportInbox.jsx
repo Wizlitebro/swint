@@ -50,7 +50,11 @@ export default function SupportInbox({ adminMode = false, onNavigate }) {
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
   const [copiedResponseId, setCopiedResponseId] = useState(null);
+  const [chatMessages, setChatMessages] = useState({});
+  const [chatDrafts, setChatDrafts] = useState({});
   const composerRef = useRef(null);
+  const [chatReplyTo, setChatReplyTo] = useState({});
+  const [chatSwipeStart, setChatSwipeStart] = useState(null);
 
   useEffect(() => {
     if (composerRef.current) resizeComposer(composerRef.current);
@@ -60,12 +64,14 @@ export default function SupportInbox({ adminMode = false, onNavigate }) {
     setErr('');
     const query = adminMode
       ? sb.from('support_requests')
-          .select('id,school_id,sender_id,sender_role,recipient_scope,kind,subject,body,status,admin_response,resolved_at,created_at,sender:profiles(full_name,email,school_id,school:schools(short_name,name))')
+          .select('id,school_id,sender_id,sender_role,recipient_scope,kind,subject,body,status,admin_response,resolved_at,created_at')
+          .is('recipient_id', null)
           .order('created_at', { ascending: false })
           .limit(100)
       : sb.from('support_requests')
           .select('id,kind,subject,body,status,admin_response,resolved_at,created_at')
           .eq('sender_id', profile.id)
+          .is('recipient_id', null)
           .order('created_at', { ascending: false })
           .limit(30);
     const { data, error } = await query;
@@ -75,7 +81,32 @@ export default function SupportInbox({ adminMode = false, onNavigate }) {
       return;
     }
     const tickets = data || [];
+    if (adminMode && tickets.length) {
+      const senderIds = [...new Set(tickets.map((ticket) => ticket.sender_id).filter(Boolean))];
+      const { data: senders } = await sb
+        .from('profiles')
+        .select('id,display_name,full_name,email,school_id,school:schools(short_name,name)')
+        .in('id', senderIds);
+      const senderMap = Object.fromEntries((senders || []).map((sender) => [sender.id, sender]));
+      for (const ticket of tickets) ticket.sender = senderMap[ticket.sender_id] || null;
+    }
     setRows(tickets);
+    if (tickets.length) {
+      const { data: messages, error: messageError } = await sb
+        .from('support_messages')
+        .select('id,support_request_id,sender_id,sender_role,body,created_at')
+        .in('support_request_id', tickets.map((ticket) => ticket.id))
+        .order('created_at', { ascending: true });
+      if (!messageError) {
+        const grouped = {};
+        for (const message of messages || []) {
+          grouped[message.support_request_id] = [...(grouped[message.support_request_id] || []), message];
+        }
+        setChatMessages(grouped);
+      }
+    } else {
+      setChatMessages({});
+    }
     if (adminMode) {
       const { data: activeSchools, error: schoolError } = await sb.from('schools')
         .select('id,short_name,name').eq('active', true).order('short_name');
@@ -93,6 +124,14 @@ export default function SupportInbox({ adminMode = false, onNavigate }) {
   }, [adminMode, profile.id]);
 
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    const channel = sb
+      .channel(`support-chat:${profile.id}:${adminMode ? 'admin' : 'user'}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'support_requests' }, () => load())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'support_messages' }, () => load())
+      .subscribe();
+    return () => { sb.removeChannel(channel); };
+  }, [profile.id, adminMode, load]);
 
   const submit = async (e) => {
     e.preventDefault();
@@ -100,7 +139,7 @@ export default function SupportInbox({ adminMode = false, onNavigate }) {
     setMsg('');
     setBusy(true);
     try {
-      const { error } = await sb.from('support_requests').insert({
+      const { data: created, error } = await sb.from('support_requests').insert({
         school_id: profile.school_id || null,
         sender_id: profile.id,
         sender_role: profile.role,
@@ -108,8 +147,16 @@ export default function SupportInbox({ adminMode = false, onNavigate }) {
         kind: f.kind,
         subject: f.subject.trim(),
         body: f.body.trim(),
-      });
+      }).select('id').single();
       if (error) throw error;
+      if (created?.id) {
+        await sb.from('support_messages').insert({
+          support_request_id: created.id,
+          sender_id: profile.id,
+          sender_role: profile.role,
+          body: f.body.trim(),
+        });
+      }
       setF({ ...f, subject: '', body: '' });
       setMsg(f.recipient_scope === 'institution' ? 'Sent to your Institution Admin.' : "Sent to Swint' support.");
       await load();
@@ -127,16 +174,39 @@ export default function SupportInbox({ adminMode = false, onNavigate }) {
     setMsg('');
     setBusy(true);
     try {
-      const { error } = await sb.from('support_requests').update({
-        status: nextStatus,
-        admin_response: (replies[id] || '').trim() || null,
-        resolved_at: nextStatus === 'open' ? null : new Date().toISOString(),
-      }).eq('id', id);
+      const { error } = await sb.rpc('super_admin_update_support_ticket', {
+        p_ticket_id: id,
+        p_status: nextStatus,
+        p_admin_response: (replies[id] || '').trim() || null,
+      });
       if (error) throw error;
       setMsg(`Marked as ${nextStatus.replace('_', ' ')}.`);
       await load();
     } catch (error) {
       setErr(`Could not update request: ${error.message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const sendChatMessage = async (ticketId) => {
+    const body = (chatDrafts[ticketId] || '').trim();
+    if (!body) return;
+    setErr('');
+    setBusy(true);
+    try {
+      const { error } = await sb.from('support_messages').insert({
+        support_request_id: ticketId,
+        sender_id: profile.id,
+        sender_role: profile.role,
+        body: chatReplyTo[ticketId] ? `↩ ${chatReplyTo[ticketId].body}\n${body}` : body,
+      });
+      if (error) throw error;
+      setChatDrafts((current) => ({ ...current, [ticketId]: '' }));
+      setChatReplyTo((current) => ({ ...current, [ticketId]: null }));
+      await load();
+    } catch (error) {
+      setErr(`Could not send chat message: ${error.message}`);
     } finally {
       setBusy(false);
     }
@@ -155,7 +225,7 @@ export default function SupportInbox({ adminMode = false, onNavigate }) {
       return;
     }
     const schoolName = schools.find((school) => school.id === schoolId)?.name || 'the selected institution';
-    if (!window.confirm(`Change ${ticket.sender?.full_name || 'this user'}'s institution to ${schoolName} and resolve this complaint?`)) return;
+    if (!window.confirm(`Change ${ticket.sender?.display_name || ticket.sender?.full_name || 'this user'}'s institution to ${schoolName} and resolve this complaint?`)) return;
     setErr('');
     setMsg('');
     setBusy(true);
@@ -183,7 +253,7 @@ export default function SupportInbox({ adminMode = false, onNavigate }) {
     setMsg('');
     setBusy(true);
     try {
-      const { error } = await sb.from('support_requests').delete().eq('id', ticket.id);
+      const { error } = await sb.rpc('super_admin_delete_support_ticket', { p_ticket_id: ticket.id });
       if (error) throw error;
       setMsg('Feedback entry deleted.');
       await load();
@@ -276,9 +346,9 @@ export default function SupportInbox({ adminMode = false, onNavigate }) {
                 {rows.map((r) => (
                   <article key={r.id} className={`support-ticket-thread${adminMode ? ' is-admin-thread' : ''}`}>
                     <div className={`support-user-message${adminMode ? ' is-inbox-message' : ''}`}>
-                      {adminMode && <span className="support-agent-avatar" aria-hidden="true">{(r.sender?.full_name || 'U').trim().slice(0, 1).toUpperCase()}</span>}
+                      {adminMode && <span className="support-agent-avatar" aria-hidden="true">{(r.sender?.display_name || r.sender?.full_name || 'U').trim().slice(0, 1).toUpperCase()}</span>}
                       <div className="support-user-bubble">
-                        {adminMode && <small>{r.sender?.full_name || r.sender_id} · {r.sender_role}</small>}
+                        {adminMode && <small>{r.sender?.display_name || r.sender?.full_name || r.sender_id} · {r.sender_role}</small>}
                         <b>{r.subject}</b>
                         <p>{r.body}</p>
                         <span className="support-ticket-meta">
@@ -311,6 +381,60 @@ export default function SupportInbox({ adminMode = false, onNavigate }) {
                         </div>
                       </div>
                     ) : null}
+                    {!adminMode && (chatMessages[r.id]?.length > 0) && (
+                      <div className="support-chat-messages" aria-label="Support conversation">
+                        {chatMessages[r.id].map((message) => (
+                          <div
+                            key={message.id}
+                            className={`support-chat-message${message.sender_id === profile.id ? ' is-own' : ' is-other'}`}
+                            onPointerDown={(event) => setChatSwipeStart({ x: event.clientX, y: event.clientY, element: event.currentTarget })}
+                            onPointerMove={(event) => {
+                              if (!chatSwipeStart?.element) return;
+                              const horizontal = event.clientX - chatSwipeStart.x;
+                              const vertical = event.clientY - chatSwipeStart.y;
+                              if (horizontal > 0 && Math.abs(vertical) < 40) {
+                                chatSwipeStart.element.style.transform = `translateX(${Math.min(horizontal, 72)}px)`;
+                              }
+                            }}
+                            onPointerUp={(event) => {
+                              if (!chatSwipeStart) return;
+                              const horizontal = event.clientX - chatSwipeStart.x;
+                              const vertical = event.clientY - chatSwipeStart.y;
+                              if (horizontal > 44 && Math.abs(vertical) < 40) {
+                                setChatReplyTo((current) => ({ ...current, [r.id]: message }));
+                              }
+                              if (chatSwipeStart.element) chatSwipeStart.element.style.transform = '';
+                              setChatSwipeStart(null);
+                            }}
+                          >
+                            <p>{message.body}</p>
+                            <small>{message.sender_role === 'super_admin' ? 'Swint support' : 'You'} · {new Date(message.created_at).toLocaleString('en-NG', { dateStyle: 'short', timeStyle: 'short' })}</small>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {!adminMode && <form
+                      className="support-chat-composer"
+                      onSubmit={(event) => { event.preventDefault(); sendChatMessage(r.id); }}
+                    >
+                      {chatReplyTo[r.id] && (
+                        <div className="swint-chat-reply-preview">
+                          <div><b>Replying to {chatReplyTo[r.id].sender_role === 'super_admin' ? 'Swint support' : 'user'}</b><span>{chatReplyTo[r.id].body}</span></div>
+                          <button type="button" onClick={() => setChatReplyTo((current) => ({ ...current, [r.id]: null }))} aria-label="Cancel reply">×</button>
+                        </div>
+                      )}
+                      <textarea
+                        className="input area"
+                        rows="1"
+                        maxLength={2000}
+                        placeholder={adminMode ? 'Reply to this chat…' : 'Continue this chat…'}
+                        value={chatDrafts[r.id] || ''}
+                        onChange={(event) => setChatDrafts((current) => ({ ...current, [r.id]: event.target.value }))}
+                      />
+                      <button type="submit" className="support-send-button" disabled={busy || !(chatDrafts[r.id] || '').trim()} aria-label="Send chat message">
+                        <ArrowUp size={19} strokeWidth={2} aria-hidden="true" />
+                      </button>
+                    </form>}
                     {adminMode && (
                       <div className="support-admin-actions">
                         {r.kind === 'complaint' && ['student', 'lecturer'].includes(r.sender_role) && r.status === 'open' && (
@@ -371,8 +495,8 @@ export default function SupportInbox({ adminMode = false, onNavigate }) {
             )}
           </div>
 
-          {!adminMode && busy && (
-            <div className="support-thinking" role="status"><CloudMascot />Sending your request…</div>
+          {busy && (
+            <div className="support-thinking" role="status"><CloudMascot />Sending…</div>
           )}
 
           {!adminMode && (

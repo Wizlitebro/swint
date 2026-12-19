@@ -18,11 +18,11 @@ const PAGES = {
     <h2>Optional location sharing</h2>
     <p>If you choose “Share location” while signed in, your browser will ask permission to use your device location. We round coordinates to approximately 10 km and use them only to show aggregated active-user location counts to the Super Admin. We store only your latest rounded location while sharing is enabled. You can stop sharing in the app at any time, which deletes the stored location. If you do not opt in, we do not collect your device location.</p>
     <h2>What we do not collect</h2>
-    <p>We never see or store your card number or PIN. Cards and bank details are handled by Paystack and OPay.</p>
+    <p>We never see or store your card number or PIN. Cards and bank details are handled by Paystack, OPay and Flutterwave.</p>
     <h2>How we use it</h2>
     <p>To run your account, confirm payments, issue receipts, prevent fraud and double payments, and show school administrators counts such as how many students paid for a course. We also count in-platform CSV exports and PWA installations by broad device category (mobile, desktop or tablet). A random per-install identifier is used to avoid counting the same PWA installation more than once. Native app-store installs require separate store reporting.</p>
     <h2>Who sees it</h2>
-    <p>The person you pay sees your name, the item and the amount. Our administrators can see payment records. Our service providers (Firebase, Supabase, Paystack and OPay) process data for us. Course-rep invitation drafts are prepared on the lecturer’s device and sent through their chosen email provider when they press Send. We do not sell your data.</p>
+    <p>The person you pay sees your name, the item and the amount. Our administrators can see payment records. Our service providers (Firebase, Supabase, Paystack, OPay and Flutterwave) process data for us. Course-rep invitation drafts are prepared on the lecturer’s device and sent through their chosen email provider when they press Send. We do not sell your data.</p>
     <h2>Your rights</h2>
     <p>You can ask to see, correct or delete your data by writing to <Mail />. We may have to keep payment records for as long as the law requires.</p>
   </>) },
@@ -31,7 +31,7 @@ const PAGES = {
     <h2>Accounts</h2>
     <p>Give true information and keep your login private. Lecturer accounts are checked before they can collect money. You are responsible for what happens on your account.</p>
     <h2>Payments</h2>
-    <p>Swint' connects you with Paystack and OPay. A payment counts as paid only when the payment provider confirms it. A Swint' fee may apply and is shown before you pay. The money is for the person collecting it, not for Swint'.</p>
+    <p>Swint' connects you with Paystack, OPay and Flutterwave. A payment counts as paid only when the payment provider confirms it. A Swint' fee may apply and is shown before you pay. The money is for the person collecting it, not for Swint'.</p>
     <h2>Collecting money</h2>
     <p>Only collect money for real items and describe them honestly. Lecturers and course reps are responsible for delivering what they collect for. We may suspend accounts used for fraud or misleading collections.</p>
     <h2>Our responsibility</h2>
@@ -59,7 +59,7 @@ const PAGES = {
       ['How do I become a lecturer on Swint\'?', 'Choose Lecturer when you set up your account. An administrator will check and approve you.'],
       ['How do I become a course rep?', 'Your lecturer sends an invitation to your existing verified student email. Open it while signed in to that account and accept. You keep your student account.'],
       ['Can I change my institution or department?', 'Students can update their institution or department up to three times. Institution changes are not available while you are an active course rep. Your payment history and receipts remain on your account.'],
-      ['Where does my money go?', 'Paystack payments go straight to the collector\'s bank account. OPay payments reach Swint\' first and are then paid out to the collector.'],
+      ['Where does my money go?', 'Paystack and Flutterwave payments are routed to the collector\'s subaccount. OPay payments reach Swint\' first and are then paid out to the collector.'],
     ].map(([q, a]) => <details key={q} className="faq"><summary>{q}</summary><p>{a}</p></details>)}
     <p style={{ marginTop: '1.5rem' }}>Still stuck? Write to <Mail />.</p>
   </>) },
@@ -68,10 +68,10 @@ const PAGES = {
 export default function Legal({ page }) {
   const p = PAGES[page];
   return (
-    <>
+    <div className="legal-page">
       <header className="wrap nav"><Logo /><Link to="/" className="btn btn-ghost btn-sm">Back to home</Link></header>
       <main className="wrap legal"><h1>{p.title}</h1>{p.body}</main>
       <Footer />
-    </>
+    </div>
   );
 }

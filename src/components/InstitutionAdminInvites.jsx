@@ -10,6 +10,8 @@ export default function InstitutionAdminInvites() {
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [admins, setAdmins] = useState([]);
+  const [rosterLoading, setRosterLoading] = useState(true);
 
   useEffect(() => {
     let active = true;
@@ -26,6 +28,14 @@ export default function InstitutionAdminInvites() {
         if (active) setError(`Could not load institutions: ${loadError.message}`);
       });
     return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    setRosterLoading(true);
+    invokeFunction('institution-admin-roster', {})
+      .then((result) => setAdmins(result.admins || []))
+      .catch((rosterError) => setError(rosterError.message || 'Could not load institution administrators.'))
+      .finally(() => setRosterLoading(false));
   }, []);
 
   const prepareInvitation = async (event) => {
@@ -114,6 +124,27 @@ export default function InstitutionAdminInvites() {
           <p className="admin-invite-expiry">Invitations are single-use and expire after seven days.</p>
         </aside>
       </div>
+      <section className="institution-admin-roster" aria-labelledby="institution-admin-roster-title">
+        <div className="institution-admin-roster-heading">
+          <div><p className="admin-overline">CURRENT ADMINISTRATORS</p><h3 id="institution-admin-roster-title">Institution administrators</h3></div>
+        </div>
+        {rosterLoading ? <p role="status">Loading institution administrators...</p> : admins.length === 0 ? <p className="empty">No institution administrators have joined yet.</p> : (
+          <div className="tablewrap institution-admin-roster-table">
+            <table>
+              <thead><tr><th>Name</th><th>Email</th><th>Institution</th><th>Joined</th><th>Last login</th></tr></thead>
+              <tbody>{admins.map((admin) => (
+                <tr key={admin.id}>
+                  <td><b>{admin.full_name}</b></td>
+                  <td>{admin.email}</td>
+                  <td>{admin.school?.name || 'Institution unavailable'}{admin.school?.short_name ? ` (${admin.school.short_name})` : ''}</td>
+                  <td>{admin.created_at ? new Date(admin.created_at).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' }) : 'Unavailable'}</td>
+                  <td>{admin.firebase_last_login_at ? new Date(admin.firebase_last_login_at).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' }) : 'Unavailable'}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        )}
+      </section>
     </section>
   );
 }

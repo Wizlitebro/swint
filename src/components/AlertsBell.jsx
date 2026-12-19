@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import PillSelect from './PillSelect.jsx';
 import { Bell, RefreshCw, Send, Trash2, X } from 'lucide-react';
 import { useAuth } from '../auth.jsx';
-import { sb } from '../supabase';
+import { invokeFunction, sb } from '../supabase';
+import { messagingReady } from '../firebase';
+import { onMessage } from 'firebase/messaging';
 
 const ROLES = ['student', 'lecturer', 'institution_admin', 'super_admin'];
 
@@ -43,7 +46,6 @@ export default function AlertsBell() {
   const [dismissedIds, setDismissedIds] = useState(() => storedAlertIds(dismissedStorageKey));
   const [schools, setSchools] = useState([]);
   const [form, setForm] = useState({
-    title: '',
     body: '',
     scope: profile.role === 'institution_admin' ? 'institution' : 'all',
     target_role: 'student',
@@ -120,8 +122,29 @@ export default function AlertsBell() {
   }, [load]);
 
   useEffect(() => {
+    let unsubscribe = () => {};
+    messagingReady.then((messaging) => {
+      if (!messaging) return;
+      unsubscribe = onMessage(messaging, (payload) => {
+        if (Notification.permission !== 'granted') return;
+        const notification = new Notification(payload.notification?.title || payload.data?.title || 'Swint notification', {
+          body: payload.notification?.body || payload.data?.body || '',
+          icon: '/favicon.png',
+          data: { url: payload.data?.url || '/' },
+        });
+        notification.onclick = () => {
+          window.focus();
+          if (payload.data?.url) window.location.assign(payload.data.url);
+        };
+      });
+    });
+    return () => unsubscribe();
+  }, []);
+
+  useEffect(() => {
     if (!open) return undefined;
     const closeOutside = (event) => {
+      if (event.target.closest?.('.global-alerts-modal-backdrop')) return;
       if (!rootRef.current?.contains(event.target)) setOpen(false);
     };
     const closeOnEscape = (event) => {
@@ -147,8 +170,8 @@ export default function AlertsBell() {
     setError('');
     setMessage('');
     try {
-      const { error: publishError } = await sb.rpc('create_platform_announcement', {
-        p_title: form.title.trim(),
+      const { data: announcementId, error: publishError } = await sb.rpc('create_platform_announcement', {
+        p_title: 'Important Notice',
         p_body: form.body.trim(),
         p_scope: form.scope,
         p_target_role: form.scope === 'role' ? form.target_role : null,
@@ -156,8 +179,15 @@ export default function AlertsBell() {
         p_recipient_email: form.scope === 'user' ? form.recipient_email.trim() : null,
       });
       if (publishError) throw publishError;
-      setForm((current) => ({ ...current, title: '', body: '', recipient_email: '' }));
+      setForm((current) => ({ ...current, body: '', recipient_email: '' }));
       setMessage('Announcement published.');
+      if (announcementId) {
+        try {
+          await invokeFunction('send-notifications', { announcement_id: announcementId });
+        } catch (pushError) {
+          console.warn('Announcement published, but push delivery was unavailable:', pushError);
+        }
+      }
       await load();
     } catch (publishError) {
       setError(`Could not publish announcement: ${publishError.message}`);
@@ -201,8 +231,11 @@ export default function AlertsBell() {
         <span>Alerts</span>
         {count > 0 && <b>{count > 99 ? '99+' : count}</b>}
       </button>
-      {open && (
-        <section className="global-alerts-popover" role="dialog" aria-label="Account and platform alerts">
+      {open && createPortal(
+        <div className="global-alerts-modal-backdrop" onPointerDown={(event) => {
+          if (event.target === event.currentTarget) setOpen(false);
+        }}>
+        <section className="global-alerts-popover" role="dialog" aria-modal="true" aria-label="Account and platform alerts">
           <div className="global-alerts-heading">
             <div><h2>Alerts</h2><small>Platform announcements and account updates</small></div>
             <button type="button" aria-label="Refresh alerts" onClick={load} disabled={loading}>
@@ -220,8 +253,13 @@ export default function AlertsBell() {
             <div className="global-alerts-list">
               {visibleAnnouncements.map((announcement) => {
                 const id = `announcement:${announcement.id}`;
-                return <article key={id} className={`global-alert-entry${readIds.includes(id) ? '' : ' is-unread'}`}>
-                  <div><b>{announcement.title}</b><small>{new Date(announcement.created_at).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' })}</small></div>
+                return <article key={id} className={`global-alert-entry swint-announcement-card${readIds.includes(id) ? '' : ' is-unread'}`}>
+                  <span className="swint-announcement-mark" aria-hidden="true">!</span>
+                  <div className="swint-announcement-heading">
+                    <b>Important</b>
+                    <strong>Notice</strong>
+                    <i aria-hidden="true" />
+                  </div>
                   <p>{announcement.body}</p>
                   {canPublish && <button type="button" aria-label={`Delete ${announcement.title}`} onClick={() => remove(announcement)}><Trash2 size={15} aria-hidden="true" />Delete</button>}
                   {!readIds.includes(id) && <button type="button" className="global-alert-read" onClick={() => markAsRead([id])}>Mark as read</button>}
@@ -239,41 +277,9 @@ export default function AlertsBell() {
               })}
             </div>
           )}
-          {canPublish && (
-            <form className="global-alerts-form" onSubmit={publish}>
-              <h3>Publish announcement</h3>
-              <label className="field"><span>Audience</span>
-                <PillSelect className="input" value={form.scope} onChange={(event) => setForm({ ...form, scope: event.target.value })}>
-                  {profile.role === 'super_admin' && <option value="all">All accounts</option>}
-                  <option value="institution">An institution</option>
-                  <option value="role">A role</option>
-                  <option value="user">One account</option>
-                </PillSelect>
-              </label>
-              {profile.role === 'super_admin' && needsSchool && (
-                <label className="field"><span>Institution</span>
-                  <PillSelect className="input" value={form.target_school_id} onChange={(event) => setForm({ ...form, target_school_id: event.target.value })} required>
-                    <option value="">Choose an institution</option>
-                    {schools.map((school) => <option key={school.id} value={school.id}>{school.short_name} · {school.name}</option>)}
-                  </PillSelect>
-                </label>
-              )}
-              {form.scope === 'role' && (
-                <label className="field"><span>Role</span>
-                  <PillSelect className="input" value={form.target_role} onChange={(event) => setForm({ ...form, target_role: event.target.value, target_school_id: event.target.value === 'super_admin' ? '' : form.target_school_id })}>
-                    {ROLES.filter((role) => profile.role === 'super_admin' || role !== 'super_admin').map((role) => <option key={role} value={role}>{role.replace('_', ' ')}</option>)}
-                  </PillSelect>
-                </label>
-              )}
-              {form.scope === 'user' && <label className="field"><span>Account email</span><input className="input" type="email" autoComplete="email" placeholder="name@example.com" value={form.recipient_email} onChange={(event) => setForm({ ...form, recipient_email: event.target.value })} required /></label>}
-              <label className="field"><span>Title</span><input className="input" placeholder="Announcement title" maxLength={100} value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} required /></label>
-              <label className="field"><span>Message ({form.body.length}/10,000 characters)</span><textarea className="input area" rows="5" maxLength={10000} placeholder="Write the announcement message" value={form.body} onChange={(event) => setForm({ ...form, body: event.target.value })} required /></label>
-              <button type="submit" className="btn btn-primary btn-sm" disabled={busy || (profile.role === 'super_admin' && needsSchool && !form.target_school_id)}>
-                <Send size={15} aria-hidden="true" />{busy ? 'Publishing…' : 'Publish'}
-              </button>
-            </form>
-          )}
         </section>
+        </div>,
+        document.body,
       )}
     </div>
   );

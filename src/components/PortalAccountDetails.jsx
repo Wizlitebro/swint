@@ -1,4 +1,7 @@
 import { Link } from 'react-router-dom';
+import { BadgeCheck } from 'lucide-react';
+import NotificationSettings from './NotificationSettings';
+import DisplayNameEditor from './DisplayNameEditor.jsx';
 
 const providerLabels = {
   password: 'Email and password',
@@ -22,10 +25,14 @@ export default function PortalAccountDetails({ profile, user, roleLabel, showSec
       <div>
         <p className="institution-admin-eyebrow">ACCOUNT</p>
         <h2 id="portal-account-title">My Account</h2>
+        {['Super Admin', 'Institution administrator'].includes(roleLabel) && (
+          <span className="portal-account-verified"><BadgeCheck size={16} aria-hidden="true" />Verified</span>
+        )}
         <p className="portal-account-description">Your signed-in profile and portal access.</p>
       </div>
+      <DisplayNameEditor />
       <dl>
-        <div><dt>Name</dt><dd>{profile?.full_name || user?.displayName || 'Not set'}</dd></div>
+        <div><dt>Receipt name</dt><dd>{profile?.full_name || 'Not set'}</dd></div>
         <div><dt>Email</dt><dd>{user?.email || 'Not available'}</dd></div>
         <div><dt>Role</dt><dd>{roleLabel}</dd></div>
       </dl>
@@ -37,6 +44,7 @@ export default function PortalAccountDetails({ profile, user, roleLabel, showSec
   return (
     <div className="portal-account-dashboard">
       {accountCard}
+      <NotificationSettings />
       <section className="portal-account-panel" aria-labelledby="portal-account-security-title">
         <div className="portal-account-panel-heading">
           <div><p className="institution-admin-eyebrow">SECURITY</p><h2 id="portal-account-security-title">Security &amp; access</h2></div>

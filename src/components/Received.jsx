@@ -5,33 +5,58 @@ import { sb } from '../supabase';
 import { fn } from '../api';
 import { useAuth } from '../auth.jsx';
 import PaymentList from './PaymentList.jsx';
+import PaymentProviderLogo from './PaymentProviderLogo.jsx';
+import SearchableBankSelect from './SearchableBankSelect.jsx';
 import { downloadCsv } from '../lib/csv.js';
 import { fetchAllPages } from '../lib/supabasePages.js';
 
 export function Payout() {
   const { profile } = useAuth();
   const [cur, setCur] = useState(undefined);
+  const [gatewayAccounts, setGatewayAccounts] = useState([]);
   const [open, setOpen] = useState(false);
   const [banks, setBanks] = useState([]);
   const [banksStatus, setBanksStatus] = useState('idle');
   const [f, setF] = useState({ bank_code: '', account_number: '' });
+  const [flutterwaveOpen, setFlutterwaveOpen] = useState(false);
+  const [flutterwaveBanks, setFlutterwaveBanks] = useState([]);
+  const [flutterwaveBanksStatus, setFlutterwaveBanksStatus] = useState('idle');
+  const [flutterwaveForm, setFlutterwaveForm] = useState({ bank_code: '', account_number: '' });
+  const [flutterwaveVerifiedName, setFlutterwaveVerifiedName] = useState('');
+  const [flutterwaveError, setFlutterwaveError] = useState('');
+  const [flutterwaveBusy, setFlutterwaveBusy] = useState(false);
   const [name, setName] = useState(''); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false); const [resolving, setResolving] = useState(false);
   const [accountError, setAccountError] = useState('');
+  const [accountMessage, setAccountMessage] = useState('');
+  const [openProvider, setOpenProvider] = useState(null);
   const resolveRequest = useRef(0);
   const load = useCallback(async () => {
-    const { data, error } = await sb.from('payout_accounts').select('bank_name,account_last4,account_name').eq('profile_id', profile.id).maybeSingle();
-    if (error) {
-      setAccountError(`Could not load your payout account: ${error.message}`);
+    const [legacyResult, gatewayResult] = await Promise.all([
+      sb.from('payout_accounts')
+        .select('bank_name,account_last4,account_name')
+        .eq('profile_id', profile.id).maybeSingle(),
+      sb.from('creator_payment_accounts')
+        .select('gateway,mode,subaccount_id,bank_name,account_last4,account_name,is_verified,is_active')
+        .eq('creator_id', profile.id),
+    ]);
+    if (legacyResult.error || gatewayResult.error) {
+      setAccountError(`Could not load your payout accounts: ${legacyResult.error?.message || gatewayResult.error?.message}`);
       setCur(null);
+      setGatewayAccounts([]);
       return;
     }
     setAccountError('');
-    setCur(data);
+    setCur(legacyResult.data);
+    setGatewayAccounts(gatewayResult.data || []);
   }, [profile.id]);
   useEffect(() => { load(); }, [load]);
   const show = async () => {
-    setOpen(true);
+    const shouldClose = openProvider === 'paystack';
+    setOpenProvider(shouldClose ? null : 'paystack');
+    setFlutterwaveOpen(false);
+    setOpen(!shouldClose);
     setErr('');
+    if (shouldClose) return;
     if (banksStatus === 'loading' || banksStatus === 'loaded') return;
     setBanksStatus('loading');
     try {
@@ -44,6 +69,27 @@ export function Payout() {
     } catch (e) {
       setBanksStatus('error');
       setErr(`Could not load banks: ${e.message}`);
+    }
+  };
+  const showFlutterwaveSetup = async () => {
+    const shouldClose = openProvider === 'flutterwave';
+    setOpenProvider(shouldClose ? null : 'flutterwave');
+    setOpen(false);
+    setFlutterwaveOpen(!shouldClose);
+    setFlutterwaveError('');
+    if (shouldClose) return;
+    if (flutterwaveBanksStatus === 'loading' || flutterwaveBanksStatus === 'loaded') return;
+    setFlutterwaveBanksStatus('loading');
+    try {
+      const result = await fn('payout', { action: 'flutterwave-banks' }, { timeoutMs: 20000 });
+      if (!Array.isArray(result.banks) || result.banks.length === 0) {
+        throw new Error('Flutterwave returned no available Nigerian banks.');
+      }
+      setFlutterwaveBanks(result.banks);
+      setFlutterwaveBanksStatus('loaded');
+    } catch (e) {
+      setFlutterwaveBanksStatus('error');
+      setFlutterwaveError(`Could not load Flutterwave banks: ${e.message}`);
     }
   };
   const resolve = async (next) => {
@@ -64,33 +110,135 @@ export function Payout() {
     }
   };
   const change = (k) => (e) => { const next = { ...f, [k]: e.target.value }; setF(next); resolve(next); };
+  const changeFlutterwave = (key) => (event) => {
+    const next = { ...flutterwaveForm, [key]: event.target.value };
+    setFlutterwaveForm(next);
+    setFlutterwaveVerifiedName('');
+    setFlutterwaveError('');
+  };
+  const verifyFlutterwave = async () => {
+    setFlutterwaveError('');
+    setFlutterwaveVerifiedName('');
+    try {
+      const result = await fn('payout', { action: 'flutterwave-resolve', ...flutterwaveForm });
+      setFlutterwaveVerifiedName(result.account_name);
+    } catch (e) {
+      setFlutterwaveError(e.message);
+    }
+  };
+  const saveFlutterwave = async () => {
+    if (!flutterwaveForm.bank_code || !/^\d{10}$/.test(flutterwaveForm.account_number) || !flutterwaveVerifiedName) {
+      setFlutterwaveError('Verify the account with Flutterwave before creating its subaccount.');
+      return;
+    }
+    const bank = flutterwaveBanks.find((entry) => entry.code === flutterwaveForm.bank_code);
+    if (!bank) {
+      setFlutterwaveError('Choose a valid bank from Flutterwave’s bank list.');
+      return;
+    }
+    setFlutterwaveBusy(true);
+    setFlutterwaveError('');
+    setAccountMessage('');
+    try {
+      const result = await fn('payout', { action: 'flutterwave-save', bank_name: bank.name, ...flutterwaveForm });
+      setAccountMessage(result.message || 'Flutterwave is connected to your existing payout account.');
+      setFlutterwaveOpen(false);
+      setOpenProvider(null);
+      setFlutterwaveForm({ bank_code: '', account_number: '' });
+      setFlutterwaveVerifiedName('');
+      await load();
+    } catch (e) {
+      setFlutterwaveError(e.message);
+    } finally {
+      setFlutterwaveBusy(false);
+    }
+  };
   const save = async () => {
     const bank = banks.find((b) => b.code === f.bank_code);
     if (!bank || !name || resolving) {
       setErr('Choose a bank and wait for the account name to be confirmed.');
       return;
     }
-    setBusy(true); setErr('');
-    try { await fn('payout', { action: 'save', bank_name: bank.name, ...f }); setOpen(false); setF({ bank_code: '', account_number: '' }); setName(''); load(); }
+    setBusy(true); setErr(''); setAccountMessage('');
+    try {
+      const result = await fn('payout', { action: 'save', bank_name: bank.name, ...f });
+      setAccountMessage(result.message || 'Paystack payout account saved.');
+      setOpen(false); setOpenProvider(null); setF({ bank_code: '', account_number: '' }); setName(''); load();
+    }
     catch (e) { setErr(e.message); } finally { setBusy(false); }
   };
+  const saveOpay = async () => {
+    setAccountError('');
+    setBusy(true);
+    try {
+      const result = await fn('payout', { action: 'opay-save' });
+      setAccountMessage(result.message);
+      await load();
+    } catch (e) {
+      setAccountError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const activeGatewayAccount = (gateway) => gatewayAccounts.find((account) => account.gateway === gateway && account.is_active && account.is_verified);
+  const paystackAccount = activeGatewayAccount('paystack');
+  const flutterwaveAccount = activeGatewayAccount('flutterwave');
+  const opayAccount = activeGatewayAccount('opay');
   if (cur === undefined) return <div className="panel"><p role="status">Loading payout account…</p></div>;
   return (
     <div className="panel">
       <h3>Where your money goes</h3>
       {accountError && <p className="error" role="alert">{accountError} <button type="button" className="linkbtn" onClick={load}>Try again</button></p>}
-      {cur && !open ? <p>{cur.account_name}, {cur.bank_name} ending {cur.account_last4}. <button className="linkbtn" onClick={show}>Change</button></p>
-        : !open ? <><p>Add a bank account before anyone can pay you with Paystack.</p><button className="btn btn-primary btn-sm" onClick={show}>Add bank account</button></>
-        : (
-          <div className="stack">
-            <label className="field"><span>Bank</span><PillSelect className="input" value={f.bank_code} onChange={change('bank_code')} disabled={banksStatus !== 'loaded'}><option value="" disabled>{banksStatus === 'loading' ? 'Loading banks...' : banksStatus === 'loaded' ? 'Choose your bank' : 'Bank list unavailable'}</option>{banks.map((b) => <option key={b.code} value={b.code}>{b.name}</option>)}</PillSelect></label>
-            {banksStatus === 'error' && <button className="linkbtn" type="button" onClick={show}>Retry loading banks</button>}
-            <label className="field"><span>Account number</span><input className="input" inputMode="numeric" maxLength={10} placeholder="10-digit account number" value={f.account_number} onChange={change('account_number')} disabled={banksStatus !== 'loaded'} /></label>
-            {resolving && <p role="status">Confirming account name with Paystack...</p>}
-            {name && <p className="ok">Account name: {name}</p>}
-            {err && <p className="error" role="alert">{err}</p>}
-            <div className="cta"><button className="btn btn-primary btn-sm" onClick={save} disabled={!name || busy || resolving}>{busy ? 'Saving...' : 'Save account'}</button><button className="btn btn-ghost btn-sm" onClick={() => setOpen(false)}>Cancel</button></div>
-          </div>)}
+      {accountMessage && <p className="note" role="status">{accountMessage}</p>}
+      <div className="gateway-account-list">
+        <article className={`gateway-account-card${openProvider === 'opay' ? ' is-open' : ''}`}>
+          <div><PaymentProviderLogo provider="opay" /><p>Standalone platform ledger; no creator subaccount or bank re-verification is required.</p></div>
+          {opayAccount ? <span className="ok">Configured</span> : <button className="btn btn-ghost btn-sm" type="button" onClick={saveOpay} disabled={busy}>{busy ? 'Saving...' : 'Enable OPay'}</button>}
+          <button className="btn btn-ghost btn-sm" type="button" onClick={() => {
+            setOpenProvider((current) => current === 'opay' ? null : 'opay');
+            setOpen(false);
+            setFlutterwaveOpen(false);
+          }}>{openProvider === 'opay' ? 'Collapse' : 'Details'}</button>
+          {openProvider === 'opay' && <p className="note">OPay payments settle through the platform ledger and are paid out manually by the Super Admin. No bank or subaccount verification is required.</p>}
+        </article>
+        <article className={`gateway-account-card${openProvider === 'paystack' ? ' is-open' : ''}`}>
+          <div><PaymentProviderLogo provider="paystack" /><p>{paystackAccount?.account_name || cur?.account_name
+            ? `${paystackAccount?.account_name || cur?.account_name}, ${paystackAccount?.bank_name || cur?.bank_name} ending ${paystackAccount?.account_last4 || cur?.account_last4}.`
+            : 'Verify your bank with Paystack and create a Paystack subaccount.'}</p></div>
+          {paystackAccount || cur ? <span className="ok">Subaccount connected</span> : <span className="note">Not connected</span>}
+          <button className="btn btn-ghost btn-sm" type="button" onClick={show}>{paystackAccount || cur ? 'Change Paystack account' : 'Connect Paystack'}</button>
+          {open && (
+            <div className="gateway-account-form stack">
+              <h4>Paystack account</h4>
+              <label className="field"><span>Bank</span><SearchableBankSelect banks={banks} value={f.bank_code} onChange={change('bank_code')} disabled={banksStatus !== 'loaded'} loading={banksStatus === 'loading'} placeholder="Choose your bank" label="Search Paystack banks" /></label>
+              {banksStatus === 'error' && <button className="linkbtn" type="button" onClick={show}>Retry loading Paystack banks</button>}
+              <label className="field"><span>Account number</span><input className="input" inputMode="numeric" maxLength={10} placeholder="10-digit account number" value={f.account_number} onChange={change('account_number')} disabled={banksStatus !== 'loaded'} /></label>
+              {resolving && <p role="status">Verifying the account with Paystack...</p>}
+              {name && <p className="ok">Paystack-verified account name: {name}</p>}
+              {err && <p className="error" role="alert">{err}</p>}
+              <div className="cta"><button className="btn btn-primary btn-sm" onClick={save} disabled={!name || busy || resolving}>{busy ? 'Creating subaccount...' : 'Create Paystack subaccount'}</button><button className="btn btn-ghost btn-sm" onClick={() => { setOpen(false); setOpenProvider(null); }}>Cancel</button></div>
+            </div>
+          )}
+        </article>
+        <article className={`gateway-account-card${openProvider === 'flutterwave' ? ' is-open' : ''}`}>
+          <div><PaymentProviderLogo provider="flutterwave" /><p>{flutterwaveAccount
+            ? `${flutterwaveAccount.account_name}, ${flutterwaveAccount.bank_name} ending ${flutterwaveAccount.account_last4}.`
+            : 'Verify a bank using Flutterwave and create a separate Flutterwave subaccount.'}</p></div>
+          {flutterwaveAccount ? <span className="ok">Subaccount connected</span> : <span className="note">Not connected</span>}
+          <button className="btn btn-ghost btn-sm" type="button" onClick={showFlutterwaveSetup}>{flutterwaveAccount ? 'Change Flutterwave account' : 'Connect Flutterwave'}</button>
+          {flutterwaveOpen && (
+            <div className="gateway-account-form stack">
+              <h4>Flutterwave account</h4>
+              <label className="field"><span>Flutterwave bank</span><SearchableBankSelect banks={flutterwaveBanks} value={flutterwaveForm.bank_code} onChange={changeFlutterwave('bank_code')} disabled={flutterwaveBanksStatus !== 'loaded'} loading={flutterwaveBanksStatus === 'loading'} placeholder="Choose your bank" label="Search Flutterwave banks" /></label>
+              {flutterwaveBanksStatus === 'error' && <button className="linkbtn" type="button" onClick={showFlutterwaveSetup}>Retry loading Flutterwave banks</button>}
+              <label className="field"><span>Account number</span><input className="input" inputMode="numeric" maxLength={10} placeholder="10-digit account number" value={flutterwaveForm.account_number} onChange={changeFlutterwave('account_number')} disabled={flutterwaveBanksStatus !== 'loaded'} /></label>
+              {flutterwaveVerifiedName && <p className="ok">Flutterwave-verified account name: {flutterwaveVerifiedName}</p>}
+              {flutterwaveError && <p className="error" role="alert">{flutterwaveError}</p>}
+              <div className="cta"><button className="btn btn-ghost btn-sm" type="button" onClick={verifyFlutterwave} disabled={!flutterwaveForm.bank_code || !/^\d{10}$/.test(flutterwaveForm.account_number) || flutterwaveBusy}>Verify with Flutterwave</button><button className="btn btn-primary btn-sm" type="button" onClick={saveFlutterwave} disabled={!flutterwaveVerifiedName || flutterwaveBusy}>{flutterwaveBusy ? 'Creating subaccount...' : 'Create Flutterwave subaccount'}</button><button className="btn btn-ghost btn-sm" type="button" onClick={() => { setFlutterwaveOpen(false); setOpenProvider(null); }}>Cancel</button></div>
+            </div>
+          )}
+        </article>
+      </div>
     </div>
   );
 }

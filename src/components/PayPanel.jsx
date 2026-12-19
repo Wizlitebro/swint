@@ -4,12 +4,13 @@ import { fn } from '../api';
 import { naira } from './DashShell.jsx';
 import PaymentProviderLogo from './PaymentProviderLogo.jsx';
 
-const NAMES = { paystack: 'Paystack', opay: 'OPay' };
+const NAMES = { paystack: 'Paystack', opay: 'OPay', flutterwave: 'Flutterwave' };
 export default function PayPanel({ item, onClose }) {
   const [fee, setFee] = useState(null);
   const [successfulSales, setSuccessfulSales] = useState(0);
   const [paymentMethods, setPaymentMethods] = useState(null);
-  const [provider, setProvider] = useState(item.providers[0]);
+  const [creatorGateways, setCreatorGateways] = useState([]);
+  const [provider, setProvider] = useState(item.selected_gateway || item.providers[0]);
   const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
   const [online, setOnline] = useState(navigator.onLine);
   useEffect(() => {
@@ -23,9 +24,10 @@ export default function PayPanel({ item, onClose }) {
   }, []);
   useEffect(() => {
     let active = true;
+    setFee(null);
+    setPaymentMethods(null);
+    setCreatorGateways([]);
     if (!online) {
-      setFee(null);
-      setPaymentMethods(null);
       setErr('');
       return () => { active = false; };
     }
@@ -33,23 +35,32 @@ export default function PayPanel({ item, onClose }) {
       sb.from('platform_settings').select('value').eq('key', 'fee').maybeSingle(),
       sb.from('platform_settings').select('value').eq('key', 'payments').maybeSingle(),
       sb.from('payments').select('id', { count: 'exact', head: true }).eq('payee_id', item.payee_id).eq('status', 'success'),
-    ]).then(([feeResult, methodsResult, salesResult]) => {
+      sb.rpc('get_creator_payment_options', { p_creator_id: item.payee_id }),
+    ]).then(([feeResult, methodsResult, salesResult, accountsResult]) => {
       if (!active) return;
-      if (feeResult.error || !feeResult.data || methodsResult.error || !methodsResult.data) {
-        setErr(`Could not load payment settings${feeResult.error ? `: ${feeResult.error.message}` : methodsResult.error ? `: ${methodsResult.error.message}` : '.'}`);
+      if (feeResult.error || !feeResult.data || methodsResult.error || !methodsResult.data || accountsResult.error) {
+        setErr(`Could not load payment settings${feeResult.error ? `: ${feeResult.error.message}` : methodsResult.error ? `: ${methodsResult.error.message}` : accountsResult.error ? `: ${accountsResult.error.message}` : '.'}`);
         return;
       }
       setErr('');
       setFee(feeResult.data.value);
       setSuccessfulSales(salesResult.error ? 0 : Number(salesResult.count || 0));
       setPaymentMethods(methodsResult.data.value);
-      const available = item.providers.filter((method) => method === 'paystack' || methodsResult.data.value.opay_enabled === true);
-      setProvider((current) => available.includes(current) ? current : available[0] || '');
+      setCreatorGateways((accountsResult.data || []).map((account) => account.gateway));
+      const configured = (Array.isArray(item.providers) ? item.providers : []).filter((gateway) => (
+        accountsResult.data?.some((account) => account.gateway === gateway)
+        && (
+          (gateway === 'paystack' && methodsResult.data.value.paystack_enabled !== false)
+          || (gateway === 'opay' && methodsResult.data.value.opay_enabled === true)
+          || (gateway === 'flutterwave' && methodsResult.data.value.flutterwave_enabled === true)
+        )
+      ));
+      setProvider((current) => configured.includes(current) ? current : configured.includes(item.selected_gateway) ? item.selected_gateway : configured[0] || '');
     }).catch((loadError) => {
       if (active) setErr(`Could not load payment settings: ${loadError.message}`);
     });
     return () => { active = false; };
-  }, [item.payee_id, item.providers, online]);
+  }, [item.payee_id, item.providers, item.selected_gateway, online]);
   // Display only. The server works out the real amount again before charging.
   const feeKobo = !fee?.enabled
     ? 0
@@ -57,7 +68,12 @@ export default function PayPanel({ item, onClose }) {
       ? (successfulSales >= (fee.free_successful_sales || 100) ? Math.max(0, Number(fee.flat_fee_kobo || 5000)) : 0)
       : Math.round((item.amount_kobo * (fee.percent_bps || 10)) / 10000);
   const total = item.amount_kobo + (fee?.bearer === 'payee' ? 0 : feeKobo);
-  const availableProviders = item.providers.filter((method) => method === 'paystack' || paymentMethods?.opay_enabled === true);
+  const availableProviders = (Array.isArray(item.providers) ? item.providers : []).filter((method) => (
+    creatorGateways.includes(method)
+    && ((method === 'paystack' && paymentMethods?.paystack_enabled !== false)
+    || (method === 'opay' && paymentMethods?.opay_enabled === true)
+    || (method === 'flutterwave' && paymentMethods?.flutterwave_enabled === true))
+  ));
   const audience = [
     item.programme?.department?.name,
     item.programme?.name,
@@ -87,13 +103,18 @@ export default function PayPanel({ item, onClose }) {
         {fee?.bearer !== 'payee' && feeKobo > 0 && <div><dt>Swint' fee</dt><dd className="currency">{naira(feeKobo)}</dd></div>}
         <div className="tot"><dt>You pay</dt><dd className="currency">{fee ? naira(total) : '...'}</dd></div>
       </dl>
-      <div className="choice payment-provider-options" role="radiogroup" aria-label="Pay with">
+      <section className="payment-options-card" aria-labelledby="checkout-payment-options-title">
+        <h4 id="checkout-payment-options-title">Payment Options</h4>
+        <p>Select an online payment option to get paid</p>
+        <div className="payment-option-list" role="radiogroup" aria-label="Payment Options">
         {availableProviders.map((p) => (
-          <button type="button" key={p} role="radio" aria-label={NAMES[p]} aria-checked={provider === p} className="payment-provider-select" onClick={() => setProvider(p)}>
-            <PaymentProviderLogo provider={p} />
-          </button>))}
-      </div>
-      {!availableProviders.length && paymentMethods && <p className="error" role="alert">None of this item's payment methods are currently enabled.</p>}
+          <label className="payment-option-row" key={p}>
+            <span className="payment-option-brand"><PaymentProviderLogo provider={p} /><span>{NAMES[p]}</span></span>
+            <input type="radio" name={`payment-provider-${item.id}`} value={p} checked={provider === p} onChange={() => setProvider(p)} />
+          </label>))}
+        </div>
+      </section>
+      {!availableProviders.length && paymentMethods && <p className="error" role="alert">No configured gateway is available for this item. Ask the collector to connect a payment option.</p>}
       {err && <p className="error" role="alert">{err}</p>}
       <div className="cta"><button className="btn btn-gold" onClick={go} disabled={busy || !online || !fee || !paymentMethods || !provider}>{busy ? 'Opening secure checkout...' : 'Continue to payment'}</button>
         <button className="btn btn-ghost" onClick={onClose} disabled={busy}>Cancel</button></div>

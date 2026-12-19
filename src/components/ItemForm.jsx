@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import PillSelect from './PillSelect.jsx';
 import { sb } from '../supabase';
 import { useAuth } from '../auth.jsx';
@@ -10,7 +10,8 @@ const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
 const MAX_COMPRESSED_IMAGE_BYTES = 1024 * 1024;
 const MAX_IMAGE_EDGE = 800;
 const WEBP_QUALITY = 0.7;
-const blank = { title: '', description: '', amount: '', deadline: '', course_id: '', payee: 'me', paystack: true, opay: false };
+const blank = { title: '', description: '', amount: '', deadline: '', course_id: '', payee: 'me' };
+const PROVIDER_LABELS = { opay: 'OPay', paystack: 'Paystack', flutterwave: 'Flutterwave' };
 
 function webpFileName(name) {
   return `${name.replace(/\.[^.]+$/, '') || name}.webp`;
@@ -65,14 +66,43 @@ async function optimizeItemImage(file, { maxEdge = MAX_IMAGE_EDGE, quality = WEB
 // courses are scoped to a programme and cohort; reps are keyed by course id.
 export default function ItemForm({ courses = [], reps = {}, courseRequired, onCreated }) {
   const { profile } = useAuth();
+  const formRef = useRef(null);
   const [f, setF] = useState({ ...blank, course_id: courseRequired ? courses[0]?.id || '' : '' });
   const [paymentMethods, setPaymentMethods] = useState(null);
+  const [paymentAccounts, setPaymentAccounts] = useState([]);
+  const [accountsLoading, setAccountsLoading] = useState(true);
+  const [selectedProviders, setSelectedProviders] = useState([]);
+  const [preferredGateway, setPreferredGateway] = useState('');
   const [files, setFiles] = useState([]);
   const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
   const [optimizingImages, setOptimizingImages] = useState(false);
   const [photoNotice, setPhotoNotice] = useState('');
   const set = (k) => (e) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
   const rep = reps[f.course_id];
+  const payeeId = f.payee === 'rep' && rep ? rep.student_id : profile.id;
+  const configuredProviders = useMemo(() => paymentAccounts
+    .filter((account) => (
+      (account.gateway === 'paystack' && paymentMethods?.paystack_enabled !== false)
+      || (account.gateway === 'opay' && paymentMethods?.opay_enabled === true)
+      || (account.gateway === 'flutterwave' && paymentMethods?.flutterwave_enabled === true)
+    )), [paymentAccounts, paymentMethods]);
+
+  useEffect(() => {
+    let active = true;
+    setAccountsLoading(true);
+    sb.rpc('get_creator_payment_options', { p_creator_id: payeeId })
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) {
+          setErr(`Could not load this collector’s payment options: ${error.message}`);
+          setPaymentAccounts([]);
+        } else {
+          setPaymentAccounts(data || []);
+        }
+        setAccountsLoading(false);
+      });
+    return () => { active = false; };
+  }, [payeeId]);
 
   useEffect(() => {
     sb.from('platform_settings').select('value').eq('key', 'payments').maybeSingle()
@@ -82,9 +112,17 @@ export default function ItemForm({ courses = [], reps = {}, courseRequired, onCr
           return;
         }
         setPaymentMethods(data.value);
-        setF((current) => ({ ...current, opay: data.value.opay_enabled === true }));
       });
   }, []);
+
+  useEffect(() => {
+    const available = configuredProviders.map((account) => account.gateway);
+    setSelectedProviders((current) => {
+      const retained = current.filter((gateway) => available.includes(gateway));
+      return retained.length ? retained : available;
+    });
+    setPreferredGateway((current) => available.includes(current) ? current : available[0] || '');
+  }, [configuredProviders]);
 
   const pick = async (e) => {
     const list = Array.from(e.target.files || []);
@@ -128,14 +166,16 @@ export default function ItemForm({ courses = [], reps = {}, courseRequired, onCr
     }
   };
 
-  const submit = async (e) => {
-    e.preventDefault(); setErr('');
+  const submit = async (mode = 'published') => {
+    setErr('');
     if (optimizingImages) return setErr('Wait for photo optimization to finish, then publish the item.');
     if (!paymentMethods) return setErr('Wait for the payment methods to finish loading, then try again.');
+    if (accountsLoading) return setErr('Wait for the collector’s payment options to finish loading.');
     const kobo = Math.round(parseFloat(f.amount) * 100);
     if (!(kobo >= 10000)) return setErr('The price must be at least ₦100.');
     if (f.deadline && new Date(f.deadline) <= new Date()) return setErr('Choose a deadline in the future.');
-    if (!f.paystack && !f.opay) return setErr('Allow at least one payment method.');
+    const acceptedProviders = selectedProviders.filter((gateway) => configuredProviders.some((account) => account.gateway === gateway));
+    if (mode === 'published' && !acceptedProviders.length) return setErr('Connect at least one enabled payment option before publishing.');
     if (courseRequired && !f.course_id) return setErr('Choose a course.');
     setBusy(true);
     try {
@@ -149,18 +189,33 @@ export default function ItemForm({ courses = [], reps = {}, courseRequired, onCr
       const { error } = await sb.from('items').insert({
         school_id: profile.school_id, created_by: profile.id,
         course_id: f.course_id || null,
-        payee_id: f.payee === 'rep' && rep ? rep.student_id : profile.id,
+        payee_id: payeeId,
         title: f.title.trim(), description: f.description.trim() || null, image_urls: urls,
         amount_kobo: kobo, deadline: f.deadline ? new Date(f.deadline).toISOString() : null,
-        providers: ['paystack', ...(paymentMethods.opay_enabled ? ['opay'] : [])].filter((p) => f[p]),
+        providers: acceptedProviders,
+        selected_gateway: acceptedProviders.includes(preferredGateway) ? preferredGateway : acceptedProviders[0] || null,
+        status: mode === 'draft' ? 'closed' : 'open',
+        is_draft: mode === 'draft',
       });
       if (error) throw new Error('Could not save the item. Check the details and try again.');
-      setF({ ...blank, opay: paymentMethods.opay_enabled === true, course_id: f.course_id }); setFiles([]); setPhotoNotice(''); e.target.reset(); onCreated?.();
+      setF({ ...blank, course_id: f.course_id });
+      setFiles([]); setPhotoNotice(''); formRef.current?.reset(); onCreated?.();
+      setErr(mode === 'draft' ? 'Draft saved. Only you can see it until you publish it.' : '');
     } catch (x) { setErr(x.message); } finally { setBusy(false); }
   };
 
+  const resetForm = () => {
+    setF({ ...blank, course_id: courseRequired ? courses[0]?.id || '' : '' });
+    setSelectedProviders(configuredProviders.map((account) => account.gateway));
+    setPreferredGateway(configuredProviders[0]?.gateway || '');
+    setFiles([]);
+    setErr('');
+    setPhotoNotice('');
+    formRef.current?.reset();
+  };
+
   return (
-    <form onSubmit={submit} className="panel form-grid">
+    <form ref={formRef} onSubmit={(event) => { event.preventDefault(); submit('published'); }} className="panel form-grid">
       <label className="field wide"><span>What are people paying for?</span><input className="input" value={f.title} onChange={set('title')} placeholder="e.g. CSC 301 lab manual" required /></label>
       <label className="field"><span>Price (₦)</span><input className="input" type="number" min="100" step="0.01" placeholder="e.g. 2500" value={f.amount} onChange={set('amount')} required /></label>
       <label className="field"><span>Pay before</span><input className="input deadline" type="datetime-local" value={f.deadline} onChange={set('deadline')} /></label>
@@ -184,13 +239,44 @@ export default function ItemForm({ courses = [], reps = {}, courseRequired, onCr
         {optimizingImages && <small className="note" role="status">Optimizing photos on this device...</small>}
         {photoNotice && <small className="note" role="status">{photoNotice}</small>}
       </div>
-      <div className="wide provider-choices"><span>Payment methods</span>
-        <label className="provider-option"><input type="checkbox" aria-label="Accept Paystack" checked={f.paystack} onChange={set('paystack')} /><PaymentProviderLogo provider="paystack" /></label>
-        {paymentMethods?.opay_enabled === true && <label className="provider-option"><input type="checkbox" aria-label="Accept OPay" checked={f.opay} onChange={set('opay')} /><PaymentProviderLogo provider="opay" /></label>}
-        {!paymentMethods && <span className="note">Loading payment methods...</span>}
-      </div>
-      {err && <p className="error wide" role="alert">{err}</p>}
-      <div className="wide"><button className="btn btn-primary" disabled={busy || optimizingImages || !paymentMethods}>{busy ? 'Saving...' : 'Publish item'}</button></div>
+      <section className="wide payment-options-card" aria-labelledby="item-payment-options-title">
+        <h3 id="item-payment-options-title">Payment Options</h3>
+        <p>Select an online payment option to get paid</p>
+        <div className="payment-option-list" role="group" aria-label="Choose accepted payment options">
+          {configuredProviders.map((account) => {
+            const checked = selectedProviders.includes(account.gateway);
+            return (
+              <div className="payment-option-row" key={account.gateway}>
+                <label className="payment-option-accept">
+                  <input type="checkbox" checked={checked} onChange={() => setSelectedProviders((current) => checked
+                    ? current.filter((gateway) => gateway !== account.gateway)
+                    : [...current, account.gateway])} />
+                  <PaymentProviderLogo provider={account.gateway} />
+                </label>
+                <label className="payment-option-preferred">
+                  <span>{preferredGateway === account.gateway ? 'Payment Preferred' : `Set ${PROVIDER_LABELS[account.gateway]} preferred`}</span>
+                  <input type="radio" name="preferred-gateway" value={account.gateway}
+                    checked={preferredGateway === account.gateway} disabled={!checked}
+                    onChange={() => setPreferredGateway(account.gateway)} />
+                </label>
+              </div>
+            );
+          })}
+        </div>
+        {accountsLoading && <p className="note" role="status">Loading this collector’s configured gateways...</p>}
+        {!accountsLoading && !configuredProviders.length && <p className="note">No enabled gateway is configured for this collector yet. Connect a gateway in Where your money goes.</p>}
+        {!paymentMethods && <p className="note">Loading gateway availability...</p>}
+        <div className="payment-options-actions">
+          <button type="button" className="btn btn-ghost" onClick={resetForm} disabled={busy}>Cancel</button>
+          <button type="button" className="btn btn-ghost" onClick={() => {
+            if (formRef.current?.reportValidity()) submit('draft');
+          }} disabled={busy || accountsLoading}>{busy ? 'Saving...' : 'Save as Draft'}</button>
+          <button type="button" className="btn btn-primary" onClick={() => {
+            if (formRef.current?.reportValidity()) submit('published');
+          }} disabled={busy || optimizingImages || !paymentMethods || accountsLoading}>{busy ? 'Saving...' : 'Save'}</button>
+        </div>
+        {err && <p className={`wide ${err.startsWith('Draft saved') ? 'ok' : 'error'}`} role={err.startsWith('Draft saved') ? 'status' : 'alert'}>{err}</p>}
+      </section>
     </form>
   );
 }

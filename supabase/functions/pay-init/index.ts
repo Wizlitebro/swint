@@ -1,11 +1,26 @@
 import { db, env, handler, HttpError, json, requireUser } from '../_shared/util.ts';
-import { opayInit, paystackInit, settle } from '../_shared/providers.ts';
+import { getGateway } from '../_shared/gateways/registry.ts';
+import { settle } from '../_shared/providers.ts';
 
 Deno.serve(handler(async (req) => {
   const me = await requireUser(req);
   const { item_id, provider } = await req.json();
-  if (me.role !== 'student') throw new HttpError(403, 'Only students can make payments.');
-  if (!['paystack', 'opay'].includes(provider)) throw new HttpError(400, 'Choose a payment method.');
+  const activeRole = me.active_role || me.role;
+  const hasStudentRole = me.role === 'student'
+    || me.primary_role === 'student'
+    || (Array.isArray(me.available_roles) && me.available_roles.includes('student'));
+  if (activeRole !== 'student' || !hasStudentRole) {
+    throw new HttpError(403, 'Only student accounts can make payments.');
+  }
+  if (!['paystack', 'opay', 'flutterwave'].includes(provider)) throw new HttpError(400, 'Choose a payment method.');
+
+  const { data: methods, error: settingsError } = await db.from('platform_settings')
+    .select('value').eq('key', 'payments').maybeSingle();
+  if (settingsError) throw settingsError;
+  const enabled = provider === 'paystack'
+    ? methods?.value?.paystack_enabled !== false
+    : methods?.value?.[`${provider}_enabled`] === true;
+  if (!enabled) throw new HttpError(409, `${provider === 'opay' ? 'OPay' : provider === 'flutterwave' ? 'Flutterwave' : 'Paystack'} payments are currently turned off.`);
 
   let configuredUrl: URL;
   try {
@@ -18,17 +33,9 @@ Deno.serve(handler(async (req) => {
   }
   const appUrl = configuredUrl.origin;
 
-  if (provider === 'opay') {
-    const { data: methods, error: settingsError } = await db.from('platform_settings')
-      .select('value').eq('key', 'payments').maybeSingle();
-    if (settingsError) throw settingsError;
-    if (methods?.value?.opay_enabled !== true) {
-      throw new HttpError(409, 'OPay payments are currently turned off. Choose Paystack instead.');
-    }
-  }
-
   const { data: item } = await db.from('items').select('*').eq('id', item_id).maybeSingle();
   if (!item || item.school_id !== me.school_id) throw new HttpError(404, 'We could not find this item.');
+  if (item.is_draft) throw new HttpError(409, 'This item is still a draft and cannot accept payments.');
   if (item.archived_at) throw new HttpError(409, 'This item has been archived.');
   if (item.rep_approval_status === 'pending') {
     throw new HttpError(409, 'This departmental dues request is awaiting Super Admin review.');
@@ -102,16 +109,21 @@ Deno.serve(handler(async (req) => {
   }
   const total = item.amount_kobo + (fee.bearer === 'payee' ? 0 : feeKobo);
 
-  let subaccount = '';
-  if (provider === 'paystack') {
-    const { data: payout } = await db.from('payout_accounts')
-      .select('paystack_subaccount_code')
-      .eq('profile_id', item.payee_id)
-      .maybeSingle();
-    if (!payout) {
-      throw new HttpError(409, 'The person collecting this money has not added a payout account yet. Ask them to add one.');
+  const { data: payout, error: payoutError } = await db.from('creator_payment_accounts')
+    .select('subaccount_id,mode,is_verified,is_active')
+    .eq('creator_id', item.payee_id)
+    .eq('gateway', provider)
+    .maybeSingle();
+  if (payoutError) throw payoutError;
+  if (!payout?.is_active || !payout.is_verified) {
+    throw new HttpError(409, `The collector has not configured an active ${provider} payment option.`);
+  }
+  if (getGateway(provider).supportsSubaccounts) {
+    if (payout.mode !== 'subaccount' || !payout.subaccount_id) {
+      throw new HttpError(409, `The collector has not connected a ${provider} subaccount.`);
     }
-    subaccount = payout.paystack_subaccount_code;
+  } else if (payout.mode !== 'platform_ledger_only') {
+    throw new HttpError(409, 'OPay payments must use the platform ledger. Reconnect OPay from the collector payout settings.');
   }
 
   const id = crypto.randomUUID();
@@ -131,7 +143,7 @@ Deno.serve(handler(async (req) => {
     status: 'initiated',
     payer_name: me.full_name,
     payer_identifier: String(me.matric_number ?? '').trim() || null,
-    settlement: provider === 'paystack' ? 'split' : 'held',
+    settlement: provider === 'opay' ? 'held' : 'split',
   });
   if (error) {
     if (error.code === '23505') {
@@ -143,19 +155,40 @@ Deno.serve(handler(async (req) => {
   const returnUrl = `${appUrl}/pay/return?ref=${ref}`;
   let url: string;
   try {
-    url = provider === 'paystack'
-      ? await paystackInit({
+    if (provider === 'paystack') {
+      url = await getGateway('paystack').initialize({
           email: me.email,
           amount: total,
           currency: 'NGN',
           reference: ref,
           callback_url: returnUrl,
-          subaccount,
+          subaccount: payout.subaccount_id,
           bearer: 'subaccount',
-          ...(feeKobo > 0 ? { transaction_charge: feeKobo } : {}),
+          ...(feeKobo > 0 ? {
+            transaction_charge: feeKobo,
+          } : {}),
           metadata: { payment_id: id, item_id: item.id },
-        })
-      : await opayInit({
+        });
+    } else if (provider === 'flutterwave') {
+      url = await getGateway('flutterwave').initialize({
+        tx_ref: ref,
+        amount: (total / 100).toFixed(2),
+        currency: 'NGN',
+        redirect_url: returnUrl,
+        customer: { email: me.email, name: me.full_name },
+        customizations: {
+          title: "Swint' payment",
+          description: String(item.title).slice(0, 100),
+        },
+        subaccounts: [{
+          id: payout.subaccount_id,
+          transaction_charge_type: 'flat',
+          transaction_charge: Number((feeKobo / 100).toFixed(2)),
+        }],
+        meta: { payment_id: id, item_id: item.id },
+      });
+    } else {
+      url = await getGateway('opay').initialize({
           country: 'NG',
           reference: ref,
           amount: { total, currency: 'NGN' },
@@ -169,11 +202,16 @@ Deno.serve(handler(async (req) => {
             description: `Payment to ${item.payee_name ?? 'collector'}`,
           },
         });
+    }
   } catch (e) {
     await db.from('payments').update({ status: 'failed' }).eq('id', id);
     throw e;
   }
 
-  await db.from('payments').update({ checkout_url: url, status: 'pending' }).eq('id', id);
+  const { error: checkoutError } = await db.from('payments').update({ checkout_url: url, status: 'pending' }).eq('id', id);
+  if (checkoutError) {
+    console.error(`Could not save ${provider} checkout URL:`, checkoutError.message);
+    throw new HttpError(502, `${provider === 'opay' ? 'OPay' : provider === 'flutterwave' ? 'Flutterwave' : 'Paystack'} created a checkout, but Swint could not save it. Contact support before trying again.`);
+  }
   return json({ url });
 }));

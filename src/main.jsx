@@ -11,17 +11,27 @@ initializeDeviceEnvironment();
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    const hadController = Boolean(navigator.serviceWorker.controller);
+    let reloadOnControllerChange = Boolean(navigator.serviceWorker.controller);
     let refreshing = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
-      // Avoid reloading on first install; reload only when an existing worker is replaced.
-      if (!hadController || refreshing) return;
+      if (!reloadOnControllerChange || refreshing) return;
       refreshing = true;
       window.location.reload();
     });
 
     navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' })
       .then((registration) => {
+        registration.addEventListener('updatefound', () => {
+          const installingWorker = registration.installing;
+          if (!installingWorker || !registration.active) return;
+
+          installingWorker.addEventListener('statechange', () => {
+            if (installingWorker.state === 'installed') {
+              reloadOnControllerChange = true;
+            }
+          });
+        });
+
         const checkForUpdates = () => {
           if (!navigator.onLine) return;
           registration.update().catch((error) => {

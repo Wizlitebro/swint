@@ -4,10 +4,12 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth.jsx';
 import { sb } from '../supabase';
 import { Shell, Field } from './Auth.jsx';
+import { sortAcademicProgression } from '../lib/academicOrdering.js';
 
 const PROFILE_TITLES = {
   student: ['Mr.', 'Miss'],
   lecturer: ['Mr.', 'Mrs.', 'Miss', 'Dr.', 'Prof.', 'Engr.', 'Barr.'],
+  non_academic_staff: ['Mr.', 'Mrs.', 'Miss', 'Dr.', 'Prof.', 'Engr.', 'Barr.'],
 };
 
 export default function Onboarding() {
@@ -30,7 +32,7 @@ export default function Onboarding() {
       .catch(() => setErr('Could not load institutions. Refresh the page and try again.'));
   }, []);
   useEffect(() => {
-    if (!f.school_id) { setUnits([]); return; }
+    if (!f.school_id || f.role === 'non_academic_staff') { setUnits([]); return; }
     let active = true;
     setUnits(null);
     setDepartments(null);
@@ -51,9 +53,9 @@ export default function Onboarding() {
         }
       });
     return () => { active = false; };
-  }, [f.school_id]);
+  }, [f.school_id, f.role]);
   useEffect(() => {
-    if (!f.academic_unit_id) { setDepartments([]); return; }
+    if (!f.academic_unit_id || f.role === 'non_academic_staff') { setDepartments([]); return; }
     let active = true;
     setDepartments(null);
     sb.from('departments').select('id,name').eq('academic_unit_id', f.academic_unit_id).eq('active', true).order('name')
@@ -71,9 +73,9 @@ export default function Onboarding() {
         }
       });
     return () => { active = false; };
-  }, [f.academic_unit_id]);
+  }, [f.academic_unit_id, f.role]);
   useEffect(() => {
-    if (!f.department_id) { setProgrammes([]); return; }
+    if (!f.department_id || f.role === 'non_academic_staff') { setProgrammes([]); return; }
     let active = true;
     setProgrammes(null);
     setCohorts(null);
@@ -83,7 +85,7 @@ export default function Onboarding() {
         if (error) {
           setErr('Could not load programmes for this department.');
           setProgrammes([]);
-        } else setProgrammes(data || []);
+        } else setProgrammes(sortAcademicProgression(data || []));
       })
       .catch(() => {
         if (active) {
@@ -92,9 +94,9 @@ export default function Onboarding() {
         }
       });
     return () => { active = false; };
-  }, [f.department_id]);
+  }, [f.department_id, f.role]);
   useEffect(() => {
-    if (!f.programme_id) { setCohorts([]); return; }
+    if (!f.programme_id || f.role === 'non_academic_staff') { setCohorts([]); return; }
     let active = true;
     setCohorts(null);
     sb.from('academic_cohorts').select('id,name').eq('programme_id', f.programme_id).eq('active', true).order('name')
@@ -103,7 +105,7 @@ export default function Onboarding() {
         if (error) {
           setErr('Could not load classes or cohorts for this programme.');
           setCohorts([]);
-        } else setCohorts(data || []);
+        } else setCohorts(sortAcademicProgression(data || []));
       })
       .catch(() => {
         if (active) {
@@ -112,7 +114,7 @@ export default function Onboarding() {
         }
       });
     return () => { active = false; };
-  }, [f.programme_id]);
+  }, [f.programme_id, f.role]);
   const submit = async (e) => {
     e.preventDefault();
     setErr('');
@@ -132,16 +134,18 @@ export default function Onboarding() {
     } finally { setBusy(false); }
   };
   return (
-    <Shell title="Set up your space" sub="Choose how you will use Swint'. You cannot change this later without an administrator." caption="Choose your campus. Find your place." scene="pair">
+    <Shell title="Set up your space" sub="Choose how you will use Swint'. You cannot change this later without an administrator." caption="Choose your campus. Find your place." scene="pair" scrollable>
       <form onSubmit={submit} className="stack">
-        <div className="choice" role="radiogroup" aria-label="I am a">
-          {['student', 'lecturer'].map((r) => (
+        <div className="choice onboarding-role-choice" role="radiogroup" aria-label="I am a">
+          {['student', 'lecturer', 'non_academic_staff'].map((r) => (
             <button type="button" key={r} role="radio" aria-checked={f.role === r} className={'btn ' + (f.role === r ? 'btn-primary' : 'btn-ghost')} onClick={() => setF((current) => ({ ...current, role: r, title: PROFILE_TITLES[r].includes(current.title) ? current.title : '' }))}>
-              {r === 'student' ? 'Student' : 'Lecturer'}
+              {r === 'student' ? 'Student' : r === 'lecturer' ? 'Lecturer' : 'Non-academic staff'}
             </button>
           ))}
         </div>
+        <p className="note">General Course Reps are assigned to a cohort by an Institution Admin through an email invitation from the Institution Admin portal.</p>
         {f.role === 'lecturer' && <p className="note">Lecturer accounts are checked by a Swint' administrator before you can collect payments.</p>}
+        {f.role === 'non_academic_staff' && <p className="note">Create a personal account with your institution. Academic details are not required. Institution Admin access is granted separately through an invitation.</p>}
         <label className="field">
           <span>Title <small>(optional)</small></span>
           <PillSelect
@@ -167,18 +171,18 @@ export default function Onboarding() {
             {(schools || []).map((s) => <option key={s.id} value={s.id}>{s.name} ({s.short_name})</option>)}
           </PillSelect>
         </label>
-        <label className="field"><span>Faculty or school</span>
+        {f.role !== 'non_academic_staff' && <label className="field"><span>Faculty or school</span>
           <PillSelect className="input" value={f.academic_unit_id} onChange={(e) => setF({ ...f, academic_unit_id: e.target.value, department_id: '', programme_id: '', cohort_id: '' })} disabled={!f.school_id || units === null || units.length === 0} required>
             <option value="">{!f.school_id ? 'Choose an institution first' : units === null ? 'Loading faculties and schools...' : units.length ? 'Select your faculty or school' : 'No faculties or schools listed yet'}</option>
             {(units || []).map((unit) => <option key={unit.id} value={unit.id}>{unit.unit_type === 'faculty' ? 'Faculty' : 'School'} · {unit.name}</option>)}
           </PillSelect>
-        </label>
-        <label className="field"><span>Department</span>
+        </label>}
+        {f.role !== 'non_academic_staff' && <label className="field"><span>Department</span>
           <PillSelect className="input" value={f.department_id} onChange={(e) => setF({ ...f, department_id: e.target.value, programme_id: '', cohort_id: '' })} disabled={!f.academic_unit_id || departments === null || departments.length === 0} required>
             <option value="">{!f.academic_unit_id ? 'Choose a faculty or school first' : departments === null ? 'Loading departments...' : departments.length ? 'Select your department' : 'No departments listed yet'}</option>
             {(departments || []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
           </PillSelect>
-        </label>
+        </label>}
         {f.role === 'student' && <>
           <label className="field"><span>Programme</span>
             <PillSelect className="input" value={f.programme_id} onChange={(e) => setF({ ...f, programme_id: e.target.value, cohort_id: '' })} disabled={!f.department_id || programmes === null || programmes.length === 0} required>
@@ -194,7 +198,7 @@ export default function Onboarding() {
             <small className="note">Choose the class or cohort that should see and pay for its own course collections.</small>
           </label>
         </>}
-        {f.school_id && (!units?.length || !departments?.length || (f.role === 'student' && (!programmes?.length || !cohorts?.length))) && (
+        {f.role !== 'non_academic_staff' && f.school_id && (!units?.length || !departments?.length || (f.role === 'student' && (!programmes?.length || !cohorts?.length))) && (
           <p className="note">If an entry is missing, ask a Super Admin to add it to the institution directory.</p>
         )}
         <label className="checks onboarding-registration-confirmation">
@@ -204,7 +208,9 @@ export default function Onboarding() {
             onChange={(event) => setRegistrationConfirmed(event.target.checked)}
             required
           />
-          <span>I confirm that my institution and academic details are correct. I understand institution changes after onboarding require a complaint to Support for Super Admin review.</span>
+          <span>{f.role === 'non_academic_staff'
+            ? 'I confirm my name and institution are correct. I understand institution changes after onboarding require a complaint to Support for Super Admin review.'
+            : 'I confirm that my institution and academic details are correct. I understand institution changes after onboarding require a complaint to Support for Super Admin review.'}</span>
         </label>
         {err && <p className="error" role="alert">{err}</p>}
         <button className="btn btn-primary btn-block" disabled={busy || !registrationConfirmed || (f.role === 'student' && !f.matric_number.trim())}>{busy ? 'Saving...' : 'Continue'}</button>

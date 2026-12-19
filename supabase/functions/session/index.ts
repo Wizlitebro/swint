@@ -26,12 +26,28 @@ Deno.serve(async (req) => {
     const body = await req.json().catch(() => ({}));
     const isSuper = email === (Deno.env.get('SUPER_ADMIN_EMAIL') ?? '').toLowerCase();
     let { data: profile } = await db.from('profiles').select('*').eq('id', uid).maybeSingle();
+    if (profile && body.active_role) {
+      const switchableRoles = ['student', 'lecturer', 'institution_admin', 'general_course_rep', 'non_academic_staff'];
+      if (!switchableRoles.includes(body.active_role) || !profile.available_roles?.includes(body.active_role)) {
+        return json({ error: 'That role is not available for this account.' }, 400);
+      }
+      const { data: updatedProfile, error: roleUpdateError } = await db.from('profiles')
+        .update({ active_role: body.active_role }).eq('id', uid).select('*').single();
+      if (roleUpdateError) {
+        console.error('Could not update the active profile role:', roleUpdateError.message);
+        return json({ error: 'Could not switch roles. Please try again.' }, 500);
+      }
+      profile = updatedProfile;
+    }
 
     if (!profile && isSuper) {
-      ({ data: profile } = await db.from('profiles').insert({ id: uid, email, full_name: String(payload.name ?? 'Super Admin'), role: 'super_admin', approved: true }).select().single());
+      ({ data: profile } = await db.from('profiles').insert({
+        id: uid, email, full_name: String(payload.name ?? 'Super Admin'), role: 'super_admin',
+        primary_role: 'super_admin', active_role: 'super_admin', available_roles: ['super_admin'], approved: true,
+      }).select().single());
     } else if (!profile && body.onboard) {
       const { role, title, school_id, academic_unit_id, department_id, programme_id, cohort_id, full_name, matric_number } = body.onboard;
-      if (!['student', 'lecturer'].includes(role)) return json({ error: 'Choose student or lecturer.' }, 400);
+      if (!['student', 'lecturer', 'general_course_rep', 'non_academic_staff'].includes(role)) return json({ error: 'Choose student, lecturer, General Course Rep or non-academic staff.' }, 400);
       if (body.onboard.registration_confirmed !== true) {
         return json({ error: 'Confirm that your institution and academic details are correct before completing onboarding.' }, 400);
       }
@@ -47,15 +63,21 @@ Deno.serve(async (req) => {
       if (profileTitle && !allowedTitles.includes(profileTitle)) {
         return json({ error: 'Choose a title available for your account type.' }, 400);
       }
-      const { data: unit } = await db.from('academic_units').select('id')
-        .eq('id', academic_unit_id).eq('school_id', school_id).eq('active', true).maybeSingle();
-      if (!unit) return json({ error: 'Choose a faculty or school at your selected institution.' }, 400);
-      const { data: department } = await db.from('departments').select('id')
-        .eq('id', department_id).eq('school_id', school_id).eq('academic_unit_id', academic_unit_id).eq('active', true).maybeSingle();
-      if (!department) return json({ error: 'Choose a department under your selected faculty or school.' }, 400);
+      let selectedUnitId: string | null = null;
+      let selectedDepartmentId: string | null = null;
+      if (role !== 'non_academic_staff') {
+        const { data: unit } = await db.from('academic_units').select('id')
+          .eq('id', academic_unit_id).eq('school_id', school_id).eq('active', true).maybeSingle();
+        if (!unit) return json({ error: 'Choose a faculty or school at your selected institution.' }, 400);
+        const { data: department } = await db.from('departments').select('id')
+          .eq('id', department_id).eq('school_id', school_id).eq('academic_unit_id', academic_unit_id).eq('active', true).maybeSingle();
+        if (!department) return json({ error: 'Choose a department under your selected faculty or school.' }, 400);
+        selectedUnitId = unit.id;
+        selectedDepartmentId = department.id;
+      }
       let selectedProgrammeId: string | null = null;
       let selectedCohortId: string | null = null;
-      if (role === 'student') {
+      if (role === 'student' || role === 'general_course_rep') {
         const { data: selectedProgramme } = await db.from('academic_programmes').select('id')
           .eq('id', programme_id).eq('department_id', department_id).eq('active', true).maybeSingle();
         if (!selectedProgramme) return json({ error: 'Choose a programme in your selected department.' }, 400);
@@ -68,13 +90,26 @@ Deno.serve(async (req) => {
       // Lecturers can collect money, so they wait for Super Admin approval. Students are approved at once.
       ({ data: profile } = await db.from('profiles').insert({
         id: uid, email, full_name: String(full_name).trim(), title: profileTitle || null, role, school_id,
-        academic_unit_id: unit.id, department_id: department.id,
+        primary_role: role, active_role: role, available_roles: [role],
+        academic_unit_id: selectedUnitId, department_id: selectedDepartmentId,
         programme_id: selectedProgrammeId, cohort_id: selectedCohortId,
         matric_number: normalizedMatric,
-        approved: role === 'student',
+        approved: role === 'student' || role === 'non_academic_staff',
       }).select().single());
+      if (role === 'general_course_rep' && profile) {
+        await db.from('general_course_rep_assignments').insert({
+          rep_id: profile.id,
+          school_id: school_id,
+          department_id: selectedDepartmentId,
+          programme_id: selectedProgrammeId,
+          cohort_id: selectedCohortId,
+        });
+      }
     } else if (profile && isSuper && profile.role !== 'super_admin') {
-      ({ data: profile } = await db.from('profiles').update({ role: 'super_admin', approved: true }).eq('id', uid).select().single());
+      ({ data: profile } = await db.from('profiles').update({
+        role: 'super_admin', active_role: 'super_admin', previous_role: null,
+        available_roles: ['super_admin'], approved: true,
+      }).eq('id', uid).select().single());
     }
 
     if (profile?.disabled_at) return json({ error: 'This account has been disabled. Contact Swint support for help.' }, 403);
@@ -98,7 +133,10 @@ Deno.serve(async (req) => {
       .setProtectedHeader({ alg: 'HS256' }).setSubject(uid).setAudience('authenticated')
       .setIssuedAt().setExpirationTime('1h')
       .sign(new TextEncoder().encode(Deno.env.get('SB_JWT_SECRET')!));
-    return json({ token, profile: profile ?? null, institutionTheme, institutionThemeError });
+    const sessionProfile = profile
+      ? { ...profile, base_role: profile.primary_role || profile.role, role: profile.active_role || profile.role }
+      : null;
+    return json({ token, profile: sessionProfile, institutionTheme, institutionThemeError });
   } catch (e) {
     console.error(e);
     return json({ error: 'Could not start your session. Log in again.' }, 401);

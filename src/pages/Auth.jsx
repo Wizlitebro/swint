@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { flushSync } from 'react-dom';
 import {
   createUserWithEmailAndPassword, signInWithEmailAndPassword, signInWithPopup,
   sendEmailVerification, sendPasswordResetEmail, updateProfile, signOut,
@@ -11,6 +12,28 @@ import Logo from '../components/Logo.jsx';
 import { useSiteSettings } from '../siteSettings.jsx';
 
 const AUTH_AVATAR_INITIALS = ['AY', 'MO', 'JS', 'EN', 'TA', 'KI', 'DE', 'MI', 'JO'];
+
+function AuthSwitchLink({ to, children }) {
+  const navigate = useNavigate();
+  const handleClick = useCallback((event) => {
+    if (
+      event.defaultPrevented
+      || event.button !== 0
+      || event.metaKey
+      || event.ctrlKey
+      || event.shiftKey
+      || event.altKey
+      || !window.matchMedia('(min-width: 901px)').matches
+      || window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      || typeof document.startViewTransition !== 'function'
+    ) return;
+
+    event.preventDefault();
+    document.startViewTransition(() => flushSync(() => navigate(to)));
+  }, [navigate, to]);
+
+  return <Link to={to} className="auth-switch-link" onClick={handleClick}>{children}</Link>;
+}
 
 function randomAvatarInitials() {
   const initials = [...AUTH_AVATAR_INITIALS];
@@ -39,7 +62,7 @@ function getCurrentWeekDays(currentDate) {
   });
 }
 
-export function Shell({ title, sub, caption, scene, footer, flip = false, children }) {
+export function Shell({ title, sub, caption, scene, footer, flip = false, scrollable = false, centered = false, bottomArt, showTermsLink = true, children }) {
   const { settings } = useSiteSettings();
   const [avatarInitials] = useState(randomAvatarInitials);
   const [calendarDate, setCalendarDate] = useState(() => new Date());
@@ -96,14 +119,17 @@ export function Shell({ title, sub, caption, scene, footer, flip = false, childr
           {children}
         </div>
       </div>
-      <footer className="auth-footer">
-        <div>{footer}</div>
-        <Link to="/terms">Terms &amp; Conditions</Link>
-      </footer>
+      {(footer || showTermsLink) && (
+        <footer className="auth-footer">
+          <div>{footer}</div>
+          {showTermsLink && <Link to="/terms">Terms &amp; Conditions</Link>}
+        </footer>
+      )}
+      {bottomArt && <img className="auth-bottom-art" src={bottomArt} alt="" aria-hidden="true" />}
     </section>
   );
   return (
-    <main className="auth-page">
+    <main className={`auth-page${scrollable ? ' auth-page-scrollable' : ''}${centered ? ' auth-page-centered' : ''}`}>
       <div className={`auth-shell-card${flip ? ' auth-shell-flipped' : ''}`}>
         <div className="auth-brand-logo"><Logo /></div>
         {flip ? <>{showcasePanel}{formPanel}</> : <>{formPanel}{showcasePanel}</>}
@@ -218,7 +244,9 @@ export function Signup() {
       sub="Sign up to get started with Swint'."
       caption="Your campus payments and receipts, ready when you are."
       scene="pair"
-      footer={<>Have an account? <Link to="/login">Sign in</Link></>}
+      scrollable
+      bottomArt="/illustrations/switch-role-bottom.png"
+      footer={<>Have an account? <AuthSwitchLink to="/login">Sign in</AuthSwitchLink></>}
     >
       <form onSubmit={submit} className="stack auth-stack">
         <Field label="Full name" placeholder="Enter your full name" value={f.name} onChange={set('name')} autoComplete="name" required />
@@ -237,7 +265,8 @@ export function Login() {
   const nav = useNavigate();
   const location = useLocation();
   const { err, busy, run } = useSubmit();
-  const [f, setF] = useState({ email: '', password: '' });
+  const invitationUsed = location.state?.invitationUsed === true;
+  const [f, setF] = useState({ email: location.state?.email || '', password: '' });
   const [showPassword, setShowPassword] = useState(false);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const from = location.state?.from;
@@ -254,7 +283,9 @@ export function Login() {
       caption="Your campus payments and receipts, ready when you are."
       scene="wave"
       flip
-      footer={<>Don't have an account? <Link to="/signup">Sign up</Link></>}
+      scrollable
+      bottomArt="/illustrations/switch-role-bottom.png"
+      footer={invitationUsed ? 'Sign in with the account that accepted your invitation.' : <>Don't have an account? <AuthSwitchLink to="/signup">Sign up</AuthSwitchLink></>}
     >
       <form onSubmit={submit} className="stack auth-stack">
         <Field label="Email" type="email" placeholder="name@example.com" value={f.email} onChange={set('email')} autoComplete="email" required />

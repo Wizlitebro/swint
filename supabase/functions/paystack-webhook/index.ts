@@ -1,10 +1,11 @@
-import { db, env, hmacHex, safeEqual } from '../_shared/util.ts';
+import { db } from '../_shared/util.ts';
 import { settle } from '../_shared/providers.ts';
+import { verifyWebhook } from '../_shared/gateways/paystack.ts';
 
 Deno.serve(async (req) => {
   const raw = await req.text();
   const sig = req.headers.get('x-paystack-signature') ?? '';
-  if (!safeEqual(sig, await hmacHex(env('PAYSTACK_SECRET_KEY'), raw))) return new Response('bad signature', { status: 401 });
+  if (!await verifyWebhook(raw, sig)) return new Response('bad signature', { status: 401 });
   try {
     const evt = JSON.parse(raw);
     await db.from('webhook_events').upsert({ provider: 'paystack', event_id: `${evt.event}:${evt.data?.id ?? evt.data?.reference}` }, { ignoreDuplicates: true });

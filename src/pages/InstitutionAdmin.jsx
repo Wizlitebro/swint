@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { signOut } from 'firebase/auth';
-import { BookOpen, Building2, ClipboardList, LayoutDashboard, MessageSquare, UserCheck } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { BookOpen, Building2, ClipboardList, LayoutDashboard, Menu, MessageSquare, Repeat2, UserCheck, X } from 'lucide-react';
 import AcademicDoodleBackground from '../components/AcademicDoodleBackground.jsx';
-import { useAuth } from '../auth.jsx';
+import { hasMultipleRoles, profileDisplayName, useAuth } from '../auth.jsx';
 import { auth } from '../firebase';
 import { naira } from '../components/DashShell.jsx';
 import Logo from '../components/Logo.jsx';
@@ -15,11 +16,13 @@ import SupportAgentButton from '../components/SupportAgentButton.jsx';
 import NairaIcon from '../components/NairaIcon.jsx';
 import PortalAccountFooter from '../components/PortalAccountFooter.jsx';
 import PortalAccountDetails from '../components/PortalAccountDetails.jsx';
+import GeneralCourseRepInvites from '../components/GeneralCourseRepInvites';
 
 const TABS = [
   { label: 'Overview', icon: LayoutDashboard },
   { label: 'Academic directory', icon: BookOpen },
   { label: 'Lecturer approvals', icon: UserCheck },
+  { label: 'General Course Reps', icon: UserCheck },
   { label: 'Support Inbox', icon: MessageSquare },
 ];
 
@@ -35,10 +38,14 @@ function Metric({ label, value, note, icon: Icon }) {
 
 export default function InstitutionAdmin() {
   const { profile, user } = useAuth();
-  const [tab, setTab] = useState('Overview');
+  const [tab, setTab] = useState(() => sessionStorage.getItem(`swint:${profile?.id || 'institution-admin'}:institution-tab`) || 'Overview');
   const [overview, setOverview] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  useEffect(() => {
+    sessionStorage.setItem(`swint:${profile?.id || 'institution-admin'}:institution-tab`, tab);
+  }, [tab, profile?.id]);
 
   useEffect(() => {
     let active = true;
@@ -57,34 +64,84 @@ export default function InstitutionAdmin() {
   }, [profile?.school_id]);
 
   const title = overview?.school?.name || 'Institution dashboard';
+  const InstitutionAnnouncementPublisher = () => {
+    const [body, setBody] = useState('');
+    const [busy, setBusy] = useState(false);
+    const [message, setMessage] = useState('');
+    const [error, setError] = useState('');
+    const publish = async (event) => {
+      event.preventEvent?.();
+      event.preventDefault();
+      setBusy(true); setMessage(''); setError('');
+      try {
+        const { error: publishError } = await sb.rpc('create_platform_announcement', {
+          p_title: 'Important Notice',
+          p_body: body.trim(),
+          p_scope: 'institution',
+          p_target_role: null,
+          p_target_school_id: profile.school_id,
+          p_recipient_email: null,
+        });
+        if (publishError) throw publishError;
+        setBody('');
+        setMessage('Announcement published.');
+      } catch (publishError) {
+        setError(publishError.message || 'Could not publish announcement.');
+      } finally {
+        setBusy(false);
+      }
+    };
+    return (
+      <section className="panel">
+        <h2>Publish announcement</h2>
+        <p className="note">Publish an Important Notice to users in {title}.</p>
+        <form className="stack" onSubmit={publish}>
+          <label className="field"><span>Announcement message</span><textarea className="input area publish-announcement-textarea institution-announcement-textarea" rows="5" maxLength={10000} placeholder="Write the announcement message" value={body} onChange={(event) => setBody(event.target.value)} required /></label>
+          {error && <p className="error" role="alert">{error}</p>}
+          {message && <p className="ok" role="status">{message}</p>}
+          <button className="btn btn-primary publish-announcement-button" type="submit" disabled={busy}>{busy ? 'Publishing...' : 'Publish announcement'}</button>
+        </form>
+      </section>
+    );
+  };
 
   return (
     <div className="institution-admin-workspace">
       <AcademicDoodleBackground />
-      <aside className="institution-admin-sidebar" aria-label="Institution admin navigation">
+      {sidebarOpen && <button type="button" className="institution-admin-sidebar-backdrop" aria-label="Close navigation" onClick={() => setSidebarOpen(false)} />}
+      <aside className={`institution-admin-sidebar${sidebarOpen ? ' is-open' : ''}`} aria-label="Institution admin navigation">
         <div className="institution-admin-brand"><Logo /><span>INSTITUTION ADMIN</span></div>
         <p className="institution-admin-sidebar-label">WORKSPACE</p>
         <nav className="institution-admin-nav">
           {TABS.map(({ label, icon: Icon }) => (
-            <button type="button" key={label} className={`institution-admin-nav-link${tab === label ? ' is-active' : ''}`} aria-current={tab === label ? 'page' : undefined} onClick={() => setTab(label)}>
+            <button type="button" key={label} className={`institution-admin-nav-link${tab === label ? ' is-active' : ''}`} aria-current={tab === label ? 'page' : undefined} onClick={() => { setTab(label); setSidebarOpen(false); }}>
               <Icon size={17} aria-hidden="true" /><span>{label}</span>
             </button>
           ))}
           <LocationSharingMenuItem className="institution-admin-nav-link location-sharing-nav-link" />
         </nav>
+        {hasMultipleRoles(profile) && (
+          <Link to="/role-select" className="institution-admin-nav-link institution-admin-role-switch">
+            <Repeat2 size={17} aria-hidden="true" />
+            <span>Switch Role</span>
+          </Link>
+        )}
         <PortalAccountFooter
           myAccountActive={tab === 'My Account'}
-          onMyAccount={() => setTab('My Account')}
+          onMyAccount={() => { setTab('My Account'); setSidebarOpen(false); }}
           onLogout={() => signOut(auth)}
         />
       </aside>
       <div className="institution-admin-content">
         <header className="institution-admin-topbar">
+          <button type="button" className="institution-admin-menu-toggle" aria-label={sidebarOpen ? 'Close menu' : 'Open menu'} aria-expanded={sidebarOpen} onClick={() => setSidebarOpen((open) => !open)}>
+            {sidebarOpen ? <X size={20} /> : <Menu size={20} />}
+          </button>
           <div><strong>{title}</strong></div>
           <div className="institution-admin-topbar-actions">
             <AlertsBell />
             <span className="institution-admin-role"><Building2 size={14} aria-hidden="true" /> Institution administrator</span>
-            <span className="institution-admin-user">{profile?.full_name}</span>
+            <span className="institution-admin-user">{profileDisplayName(profile)}</span>
           </div>
         </header>
         <main className="institution-admin-main" aria-busy={loading}>
@@ -93,7 +150,19 @@ export default function InstitutionAdmin() {
             {tab === 'Overview' && <p>Institution activity and academic administration at a glance.</p>}
           </div>
           {tab === 'My Account' ? (
-            <PortalAccountDetails profile={profile} user={user} roleLabel="Institution administrator" />
+            <>
+              <PortalAccountDetails profile={profile} user={user} roleLabel="Institution administrator" />
+              {hasMultipleRoles(profile) && (
+                <section className="panel">
+                  <h2>Switch portal role</h2>
+                  <p className="note">Choose any role assigned to this account.</p>
+                  <Link className="btn btn-primary" to="/role-select">
+                    Switch Role
+                  </Link>
+                </section>
+              )}
+              <InstitutionAnnouncementPublisher />
+            </>
           ) : error ? <p className="error" role="alert">{error}</p> : loading && !overview ? (
             <p className="institution-admin-loading" role="status"><span className="portal-navigation-spinner" />Loading institution dashboard...</p>
           ) : tab === 'Overview' ? (
@@ -115,6 +184,8 @@ export default function InstitutionAdmin() {
             <AcademicDirectory fixedSchoolId={profile?.school_id || ''} />
           ) : tab === 'Lecturer approvals' ? (
             <LecturerApprovals fixedSchoolId={profile?.school_id || ''} />
+          ) : tab === 'General Course Reps' ? (
+            <GeneralCourseRepInvites fixedSchoolId={profile?.school_id || ''} />
           ) : (
             <SupportInbox adminMode onNavigate={setTab} />
           )}

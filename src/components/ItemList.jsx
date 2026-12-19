@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { BookOpen, CalendarDays, CircleCheck } from 'lucide-react';
 import { naira } from './DashShell.jsx';
 
-export default function ItemList({ items, onClose, onReopen, onPay, paidIds, empty, onViewPaid, paymentStats = {}, paymentStatsLoading = false, paymentStatsError = false }) {
+export default function ItemList({ items, onClose, onReopen, onDelete, onPublish, onGatewayChange, availableGateways = [], onPay, paidIds, empty, onViewPaid, paymentStats = {}, paymentStatsLoading = false, paymentStatsError = false }) {
   const [activeId, setActiveId] = useState(null);
 
   if (!items.length) return <p className="empty">{empty}</p>;
@@ -58,7 +58,7 @@ export default function ItemList({ items, onClose, onReopen, onPay, paidIds, emp
                   onClick={() => onViewPaid ? onViewPaid(i) : toggleCard(i.id)}
                 >
                   <b>{i.title}{i.archived_at ? ' · Archived' : ''}</b>
-                  <span>Pay {i.payee_name || 'the collector'}{paymentAudience ? ` · ${paymentAudience}` : ''}{i.status === 'closed' ? ' · Closed' : ''}</span>
+                  <span>{i.is_draft ? 'Draft' : `Pay ${i.payee_name || 'the collector'}`}{paymentAudience ? ` · ${paymentAudience}` : ''}{!i.is_draft && i.status === 'closed' ? ' · Closed' : ''}</span>
                 </button>
                 <div className="item-inline-details">
                   {course && <span><BookOpen size={13} aria-hidden="true" />{course.code}</span>}
@@ -72,6 +72,23 @@ export default function ItemList({ items, onClose, onReopen, onPay, paidIds, emp
             <div className="side">
               <b className="currency">{naira(i.amount_kobo)}</b>
               <div className="side-actions">
+                {onGatewayChange && availableGateways.length > 0 && (
+                  <label className="item-gateway-switch">
+                    <span>Payment gateway</span>
+                    <select
+                      className="input"
+                      value={i.selected_gateway || i.providers?.[0] || ''}
+                      onChange={(event) => onGatewayChange(i.id, event.target.value)}
+                      aria-label={`Payment gateway for ${i.title}`}
+                    >
+                      {availableGateways.map((gateway) => (
+                        <option key={gateway} value={gateway}>
+                          {gateway === 'opay' ? 'OPay' : gateway === 'paystack' ? 'Paystack' : 'Flutterwave'}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 {onViewPaid && (
                   <button type="button" className="btn btn-ghost btn-sm item-payment-summary" onClick={() => onViewPaid(i)}>
                     {paymentStatsError
@@ -89,6 +106,12 @@ export default function ItemList({ items, onClose, onReopen, onPay, paidIds, emp
                 )}
                 {onReopen && i.status === 'closed' && !i.archived_at && (
                   <button type="button" className="btn btn-ghost btn-sm" onClick={() => onReopen(i.id)}>Reopen</button>
+                )}
+                {onDelete && i.status === 'closed' && !i.archived_at && !i.is_draft && (
+                  <button type="button" className="btn btn-ghost btn-sm item-delete-action" onClick={() => onDelete(i)}>Delete</button>
+                )}
+                {onPublish && i.is_draft && !i.archived_at && (
+                  <button type="button" className="btn btn-primary btn-sm" onClick={() => onPublish(i.id)}>Publish draft</button>
                 )}
                 {isOpen && (
                   <button type="button" className="btn btn-ghost btn-sm" onClick={() => setActiveId(null)}>

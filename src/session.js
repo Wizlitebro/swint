@@ -3,7 +3,7 @@ const URL = import.meta.env.VITE_SUPABASE_URL;
 const ANON = import.meta.env.VITE_SUPABASE_ANON_KEY;
 let cache = null;
 
-export async function loadSession(user, onboard) {
+export async function loadSession(user, onboard, activeRole) {
   if (!URL || !ANON) {
     throw new Error('Supabase is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in .env, then restart the dev server.');
   }
@@ -13,7 +13,7 @@ export async function loadSession(user, onboard) {
     res = await fetch(`${URL.replace(/\/+$/, '')}/functions/v1/session`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${idToken}`, apikey: ANON, 'Content-Type': 'application/json' },
-      body: JSON.stringify(onboard ? { onboard } : {}),
+      body: JSON.stringify(onboard ? { onboard } : activeRole ? { active_role: activeRole } : {}),
     });
   } catch (error) {
     if (error instanceof TypeError) {

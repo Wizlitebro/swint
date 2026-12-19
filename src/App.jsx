@@ -1,7 +1,9 @@
-import { Routes, Route, Navigate } from 'react-router-dom';
-import { RequireAuth, useAuth, homeFor } from './auth.jsx';
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { hasMultipleRoles, RequireAuth, useAuth, homeFor } from './auth.jsx';
 import LocationSharingControl from './components/LocationSharingControl.jsx';
 import PwaInstallAnalytics from './components/PwaInstallAnalytics.jsx';
+import AdminChangeToast from './components/AdminChangeToast.jsx';
 import Landing from './pages/Landing.jsx';
 import Onboarding from './pages/Onboarding.jsx';
 import { Student, Lecturer } from './pages/Dashboards.jsx';
@@ -14,10 +16,44 @@ import { Signup, Login, VerifyEmail, ForgotPassword } from './pages/Auth.jsx';
 import AcceptCourseRep from './pages/AcceptCourseRep.jsx';
 import AcceptInstitutionAdmin from './pages/AcceptInstitutionAdmin.jsx';
 import InstitutionAdmin from './pages/InstitutionAdmin.jsx';
+import GeneralCourseRep from './pages/GeneralCourseRep.jsx';
+import AcceptGeneralCourseRep from './pages/AcceptGeneralCourseRep.jsx';
+import RoleSelect from './pages/RoleSelect.jsx';
+import NonAcademicAccount from './pages/NonAcademicAccount.jsx';
+
+function RefreshExperience() {
+  const location = useLocation();
+  const [navigationType] = useState(() => {
+    const entry = performance.getEntriesByType?.('navigation')?.[0];
+    return entry?.type || '';
+  });
+  const [visible, setVisible] = useState(() => navigationType === 'reload');
+  useEffect(() => {
+    const isPaymentLoadingRoute = /^\/(receipt\/|pay\/return)/.test(location.pathname);
+    if (!visible || isPaymentLoadingRoute) return undefined;
+    const timer = window.setTimeout(() => setVisible(false), 5000);
+    return () => window.clearTimeout(timer);
+  }, [visible, location.pathname]);
+  const isPaymentLoadingRoute = /^\/(receipt\/|pay\/return)/.test(location.pathname);
+  if (!visible || isPaymentLoadingRoute) return null;
+  return (
+    <div className="refresh-experience" role="status" aria-live="polite" aria-label="Loading Swint">
+      <div className="refresh-experience-content">
+        <div className="refresh-wordmark" aria-label="Swint">
+          <span className="refresh-wordmark-text"><span>S</span><span>w</span><span>i</span><span>n</span><span>t</span></span>
+          <span className="refresh-apostrophe">'</span>
+        </div>
+        <div className="refresh-progress" aria-hidden="true"><span /></div>
+        <p>Getting everything ready — secure payments, your classes, and campus updates are just moments away.</p>
+      </div>
+    </div>
+  );
+}
 
 // One entry point for everyone: send each person to their own space.
 function Dashboard() {
   const { profile } = useAuth();
+  if (hasMultipleRoles(profile)) return <Navigate to="/role-select" replace />;
   return <Navigate to={homeFor(profile?.role)} replace />;
 }
 const Guard = ({ roles, allowOfflineReceipt, children }) => (
@@ -28,8 +64,10 @@ export default function App() {
   const { user, profile, needsOnboarding, ready } = useAuth();
   return (
     <>
+      <RefreshExperience />
       {ready && user && profile && <LocationSharingControl profile={profile} />}
       {ready && user && profile && <PwaInstallAnalytics profile={profile} />}
+      <AdminChangeToast />
       <Routes>
         <Route path="/" element={<Landing />} />
         <Route path="/privacy" element={<Legal page="privacy" />} />
@@ -41,9 +79,11 @@ export default function App() {
         <Route path="/verify-email" element={<VerifyEmail />} />
         <Route path="/accept-course-rep" element={<Guard><AcceptCourseRep /></Guard>} />
         <Route path="/accept-institution-admin" element={<AcceptInstitutionAdmin />} />
+        <Route path="/accept-general-course-rep" element={<AcceptGeneralCourseRep />} />
         <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="/onboarding" element={ready && user && !needsOnboarding ? <Navigate to="/dashboard" replace /> : <Onboarding />} />
         <Route path="/dashboard" element={<Guard><Dashboard /></Guard>} />
+        <Route path="/role-select" element={<Guard><RoleSelect /></Guard>} />
         <Route path="/verify" element={<VerifyQr />} />
         <Route path="/pay/return" element={<Guard roles={['student']}><PayReturn /></Guard>} />
         <Route path="/receipt/:id" element={<Guard roles={['student']} allowOfflineReceipt><Receipt /></Guard>} />
@@ -52,6 +92,8 @@ export default function App() {
         <Route path="/lecturer" element={<Guard roles={['lecturer']}><Lecturer /></Guard>} />
         <Route path="/admin" element={<Guard roles={['super_admin']}><Admin /></Guard>} />
         <Route path="/institution-admin" element={<Guard roles={['institution_admin']}><InstitutionAdmin /></Guard>} />
+        <Route path="/general-course-rep" element={<Guard roles={['general_course_rep']}><GeneralCourseRep /></Guard>} />
+        <Route path="/personal-account" element={<Guard roles={['non_academic_staff']}><NonAcademicAccount /></Guard>} />
       </Routes>
     </>
   );

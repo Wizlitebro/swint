@@ -27,6 +27,44 @@ const cacheVersion = hash.digest('hex').slice(0, 12);
 const precacheUrls = files.map((filePath) => `/${path.relative(distDirectory, filePath).split(path.sep).join('/')}`);
 
 const serviceWorker = `
+importScripts('https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js');
+importScripts('https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js');
+
+firebase.initializeApp({
+  apiKey: 'AIzaSyAEC-Pd7tfSx8qZOaoGEtDuuomalEXf064',
+  authDomain: 'swint-2027.firebaseapp.com',
+  projectId: 'swint-2027',
+  messagingSenderId: '84650328144',
+  appId: '1:84650328144:web:6bbc58f38e896266841155'
+});
+
+const firebaseMessaging = firebase.messaging();
+firebaseMessaging.onBackgroundMessage((payload) => {
+  const title = payload.notification?.title || payload.data?.title || 'Swint\\' notification';
+  const body = payload.notification?.body || payload.data?.body || '';
+  const url = payload.data?.url || '/';
+  return self.registration.showNotification(title, {
+    body,
+    icon: '/favicon.png',
+    badge: '/favicon.png',
+    data: { url },
+  });
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const url = event.notification.data?.url || '/';
+  event.waitUntil(clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
+    for (const client of windowClients) {
+      if ('focus' in client) {
+        client.navigate(url);
+        return client.focus();
+      }
+    }
+    return clients.openWindow(url);
+  }));
+});
+
 const CACHE_NAME = 'swint-shell-${cacheVersion}';
 const IMAGE_CACHE_NAME = 'swint-images-v1';
 const PRECACHE_URLS = ${JSON.stringify(precacheUrls)};

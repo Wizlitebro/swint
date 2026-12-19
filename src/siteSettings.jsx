@@ -9,7 +9,7 @@ export const THEMES = [
 
 export const DEFAULT_SITE_SETTINGS = {
   theme: DEFAULT_THEME_ID,
-  faviconUrl: '/favicon.svg',
+  faviconUrl: '/swint-sphere-512.png',
   heroTitle: 'Pay your course dues from your phone, and walk away with proof.',
   heroLead: "Swint' connects students to the lecturers and course reps they pay. Every payment is confirmed by the payment provider before you see the word Paid.",
   footerBlurb: "Pay course fees, handouts and dues to your lecturer or course rep, and keep a receipt that proves it.",
@@ -41,9 +41,20 @@ function normalizeSettings(value) {
   if (illustrations.landing === '/illustrations/landing.png') illustrations.landing = DEFAULT_SITE_SETTINGS.illustrations.landing;
   if (illustrations.landing === '/illustrations/mobile-pay.svg') illustrations.landing = DEFAULT_SITE_SETTINGS.illustrations.landing;
   if (illustrations.auth === '/illustrations/mobile-pay.svg') illustrations.auth = DEFAULT_SITE_SETTINGS.illustrations.auth;
-  const faviconUrl = typeof value?.faviconUrl === 'string' && value.faviconUrl.trim()
+  const savedFaviconUrl = typeof value?.faviconUrl === 'string' && value.faviconUrl.trim()
     ? value.faviconUrl.trim()
     : DEFAULT_SITE_SETTINGS.faviconUrl;
+  const faviconUrl = [
+    '/favicon.png',
+    '/favicon.svg',
+    '/favicon-32.png',
+    '/favicon-128.png',
+    '/favicon-192.png',
+    '/favicon-256.png',
+    '/favicon-512.png',
+  ].includes(savedFaviconUrl)
+    ? DEFAULT_SITE_SETTINGS.faviconUrl
+    : savedFaviconUrl;
   if (!/^https?:\/\//i.test(faviconUrl) && (!faviconUrl.startsWith('/') || faviconUrl.startsWith('//'))) {
     throw new Error('The saved site favicon must use an HTTPS URL or a root-relative path.');
   }
@@ -109,18 +120,22 @@ export function SiteSettingsProvider({ children }) {
   }, [settings.theme]);
 
   useEffect(() => {
-    let icon = document.querySelector('link[rel="icon"]');
-    if (!icon) {
-      icon = document.createElement('link');
+    let icons = [...document.querySelectorAll('link[rel~="icon"]')];
+    if (!icons.length) {
+      const icon = document.createElement('link');
       icon.rel = 'icon';
       document.head.appendChild(icon);
+      icons = [icon];
     }
     const url = settings.faviconUrl || DEFAULT_SITE_SETTINGS.faviconUrl;
     const pathname = url.split(/[?#]/, 1)[0].toLowerCase();
-    icon.href = url;
-    icon.type = pathname.endsWith('.svg')
+    const type = pathname.endsWith('.svg')
       ? 'image/svg+xml'
-      : pathname.endsWith('.webp') ? 'image/webp' : pathname.endsWith('.jpg') || pathname.endsWith('.jpeg') ? 'image/jpeg' : 'image/png';
+      : pathname.endsWith('.webp') ? 'image/webp' : pathname.endsWith('.jpg') || pathname.endsWith('.jpeg') ? 'image/jpeg' : pathname.endsWith('.ico') ? 'image/x-icon' : 'image/png';
+    for (const icon of icons) {
+      icon.href = url;
+      icon.type = type;
+    }
   }, [settings.faviconUrl]);
 
   const saveSettings = async (value) => {

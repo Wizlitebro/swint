@@ -23,16 +23,11 @@ Deno.serve(handler(async (req) => {
   }
   if (!schoolId) throw new HttpError(400, 'Choose an institution.');
 
-  const [{ data: school, error: schoolError }, { data: existingProfile, error: profileError }] = await Promise.all([
+  const [{ data: school, error: schoolError }] = await Promise.all([
     db.from('schools').select('id,name,short_name').eq('id', schoolId).eq('active', true).maybeSingle(),
-    db.from('profiles').select('id').eq('email', email).limit(1),
   ]);
   if (schoolError) throw new HttpError(500, `Could not verify the selected institution: ${schoolError.message}`);
   if (!school) throw new HttpError(400, 'Choose an active institution.');
-  if (profileError) throw new HttpError(500, `Could not check the invited email: ${profileError.message}`);
-  if (existingProfile?.length) {
-    throw new HttpError(409, 'This email already has a Swint profile. Institution-admin invitations require a dedicated account.');
-  }
 
   const { error: revokeError } = await db.from('institution_admin_invitations')
     .update({ revoked_at: new Date().toISOString() })

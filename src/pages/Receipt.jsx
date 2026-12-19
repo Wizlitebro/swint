@@ -10,6 +10,7 @@ import Logo from '../components/Logo.jsx';
 import { useAuth } from '../auth.jsx';
 import ConfirmDialog from '../components/ConfirmDialog.jsx';
 import CaptureProtection from '../components/CaptureProtection.jsx';
+import RefreshExperience from '../components/RefreshExperience.jsx';
 
 const OFFLINE_RECEIPT_PREFIX = 'swint:offline-receipt:';
 const OFFLINE_RECEIPT_LIMIT = 25;
@@ -90,7 +91,7 @@ async function qrWithLogo(value) {
     }
   }
 
-  const logo = await loadImage('/favicon.svg').catch(() => null);
+  const logo = await loadImage('/favicon.png').catch(() => null);
   if (logo) {
     const matrixPx = moduleCount * modulePx;
     // Keep the center badge small (~15% of matrix width) so ECC-H decodes reliably.
@@ -259,7 +260,20 @@ export default function Receipt({ shared = false }) {
         }
         setPaymentError(`Could not load this receipt: ${error.message}. No saved offline copy is available for this account.`);
       });
-    return () => { active = false; };
+    const paymentChannel = sb
+      .channel(`receipt-live:${id}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'payments', filter: `id=eq.${id}` }, () => {
+        sb.from('payments')
+          .select('id,tx_code,status,total_kobo,amount_kobo,payer_name,payer_identifier,paid_at,provider,item:items(title,image_urls,payee_name,programme:academic_programmes(name,department:departments(name,academic_unit:academic_units(name),school:schools(short_name,name))),cohort:academic_cohorts(name),course:courses(code,title,lecturer_name))')
+          .eq('id', id)
+          .maybeSingle()
+          .then(({ data, error }) => {
+            if (!active || error) return;
+            if (data) setP(data);
+          });
+      })
+      .subscribe();
+    return () => { active = false; sb.removeChannel(paymentChannel); };
   }, [id, online, shared, token, user?.uid]);
 
   useEffect(() => {
@@ -424,7 +438,7 @@ export default function Receipt({ shared = false }) {
       </main>
     );
   }
-  if (!p) return <main className="wrap receipt-state-page">Loading...</main>;
+  if (!p) return <RefreshExperience label="Loading payment receipt" />;
   if (p.status !== 'success') {
     return (
       <main className="wrap receipt-state-page">
@@ -451,7 +465,6 @@ export default function Receipt({ shared = false }) {
   const showLecturer = Boolean(
     lecturerName && payeeName && lecturerName.toLowerCase() !== payeeName.toLowerCase()
   );
-  const providerLabel = p.provider === 'paystack' ? 'Paystack' : 'OPay';
   const itemImage = p.item?.image_urls?.[0];
 
   return (
@@ -470,7 +483,7 @@ export default function Receipt({ shared = false }) {
             </div>
             <div className="receipt-seal-copy">
               <h2>Settlement Complete</h2>
-              <p className="receipt-status">Payment confirmed · Verified by {providerLabel}</p>
+              <p className="receipt-status">Payment confirmed · Verified by <PaymentProviderLogo provider={p.provider} className="payment-provider-logo--compact" /></p>
             </div>
           </div>
         </header>

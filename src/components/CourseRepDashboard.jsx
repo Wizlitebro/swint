@@ -163,7 +163,7 @@ export default function CourseRepDashboard({ courses = [] }) {
 
           <section className="student-card student-rep-payout">
             <div className="student-card-heading"><div><span className="student-eyebrow">PAYOUT ACCOUNT</span><h2>Where funds go</h2></div></div>
-            <p className="student-rep-payout-copy">Approved dues are paid to your account as the appointed course rep. Add a Paystack bank account so students can use Paystack to pay.</p>
+            <p className="student-rep-payout-copy">Approved dues are paid to your account as the appointed course rep. Add a bank account to receive Paystack and Flutterwave payments when those methods are enabled.</p>
             <Payout />
           </section>
 
