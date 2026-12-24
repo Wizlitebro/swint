@@ -2,6 +2,9 @@ import { Link } from 'react-router-dom';
 import { BadgeCheck } from 'lucide-react';
 import NotificationSettings from './NotificationSettings';
 import DisplayNameEditor from './DisplayNameEditor.jsx';
+import PasskeyManagement from './PasskeyManagement.jsx';
+import { AmbientAudioPreference } from './AmbientAudioControls.jsx';
+import SoundEffectsPreference from './SoundEffectsPreference.jsx';
 
 const providerLabels = {
   password: 'Email and password',
@@ -39,11 +42,16 @@ export default function PortalAccountDetails({ profile, user, roleLabel, showSec
     </section>
   );
 
-  if (!showSecuritySummary) return accountCard;
+  if (!showSecuritySummary) {
+    return <div className="portal-account-dashboard">{accountCard}<AmbientAudioPreference /><SoundEffectsPreference /><PasskeyManagement /></div>;
+  }
 
   return (
     <div className="portal-account-dashboard">
       {accountCard}
+      <AmbientAudioPreference />
+      <SoundEffectsPreference />
+      <PasskeyManagement />
       <NotificationSettings />
       <section className="portal-account-panel" aria-labelledby="portal-account-security-title">
         <div className="portal-account-panel-heading">

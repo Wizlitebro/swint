@@ -1,5 +1,5 @@
-import { importPKCS8, SignJWT } from 'npm:jose@5';
 import { db, env, handler, HttpError, json, requireUser } from '../_shared/util.ts';
+import { getFirebaseAdminAccessToken } from '../_shared/firebase_admin.ts';
 
 const IMAGE_BUCKET = 'item-images';
 const RESET_CONFIRMATION = 'RESET SWINT TEST DATA';
@@ -33,63 +33,6 @@ function itemImagePath(url: string) {
   } catch {
     return null;
   }
-}
-
-async function getFirebaseAccessToken() {
-  const rawAccount = env('FIREBASE_SERVICE_ACCOUNT_JSON');
-  let account: { project_id?: string; client_email?: string; private_key?: string; token_uri?: string };
-  if (rawAccount) {
-    try {
-      account = JSON.parse(rawAccount);
-    } catch {
-      throw new HttpError(503, 'FIREBASE_SERVICE_ACCOUNT_JSON is not valid JSON. No data has been deleted.');
-    }
-  } else {
-    account = {
-      client_email: env('FIREBASE_SERVICE_ACCOUNT_EMAIL'),
-      private_key: env('FIREBASE_SERVICE_ACCOUNT_PRIVATE_KEY'),
-    };
-  }
-
-  const projectId = env('FIREBASE_PROJECT_ID');
-  const tokenUri = account.token_uri || 'https://oauth2.googleapis.com/token';
-  if (!projectId || (account.project_id && account.project_id !== projectId)
-    || !account.client_email || !account.private_key) {
-    throw new HttpError(503, 'Firebase reset credentials are incomplete or do not match FIREBASE_PROJECT_ID. Configure FIREBASE_SERVICE_ACCOUNT_JSON, or FIREBASE_SERVICE_ACCOUNT_EMAIL and FIREBASE_SERVICE_ACCOUNT_PRIVATE_KEY. No data has been deleted.');
-  }
-
-  let assertion: string;
-  try {
-    const signingKey = await importPKCS8(account.private_key.replace(/\\n/g, '\n'), 'RS256');
-    assertion = await new SignJWT({ scope: 'https://www.googleapis.com/auth/identitytoolkit' })
-      .setProtectedHeader({ alg: 'RS256', typ: 'JWT' })
-      .setIssuer(account.client_email)
-      .setAudience(tokenUri)
-      .setIssuedAt()
-      .setExpirationTime('1h')
-      .sign(signingKey);
-  } catch {
-    throw new HttpError(503, 'The Firebase service-account signing key could not be loaded. No data has been deleted.');
-  }
-
-  let response: Response;
-  try {
-    response = await fetch(tokenUri, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
-        assertion,
-      }),
-    });
-  } catch {
-    throw new HttpError(502, 'Could not reach Firebase to prepare account deletion. No data has been deleted.');
-  }
-  const result = await response.json().catch(() => null);
-  if (!response.ok || typeof result?.access_token !== 'string') {
-    throw new HttpError(502, `Firebase could not authorize account deletion (${response.status}). No data has been deleted.`);
-  }
-  return { accessToken: result.access_token as string, projectId };
 }
 
 async function firebaseRequest(
@@ -203,7 +146,7 @@ Deno.serve(handler(async (req) => {
       'Could not inspect Swint accounts before reset',
     ) as Promise<ProfileRow[]>,
     readItemImagePaths(),
-    getFirebaseAccessToken(),
+    getFirebaseAdminAccessToken(),
   ]);
   const profileRows = profiles;
   const superAdminIds = new Set(profileRows.filter((profile) => profile.role === 'super_admin').map((profile) => profile.id));

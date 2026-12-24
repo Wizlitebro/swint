@@ -35,11 +35,20 @@ async function firebaseAccessToken() {
 Deno.serve(handler(async (req) => {
   const actor = await requireUser(req);
   if (actor.role !== 'super_admin') throw new HttpError(403, 'Only Super Admin can view institution administrator roster.');
-  const { data: admins, error } = await db.from('profiles')
-    .select('id,full_name,email,created_at,school_id,school:schools(id,name,short_name)')
-    .eq('role', 'institution_admin')
-    .order('created_at', { ascending: false });
-  if (error) throw error;
+  const rosterSelect = 'id,full_name,email,created_at,school_id,role,primary_role,available_roles,school:schools(id,name,short_name)';
+  const [byRole, byPrimaryRole, byAvailableRoles] = await Promise.all([
+    db.from('profiles').select(rosterSelect).eq('role', 'institution_admin'),
+    db.from('profiles').select(rosterSelect).eq('primary_role', 'institution_admin'),
+    db.from('profiles').select(rosterSelect).contains('available_roles', ['institution_admin']),
+  ]);
+  const rosterError = byRole.error || byPrimaryRole.error || byAvailableRoles.error;
+  if (rosterError) throw rosterError;
+  const adminsById = new Map(
+    [...(byRole.data || []), ...(byPrimaryRole.data || []), ...(byAvailableRoles.data || [])]
+      .map((admin) => [admin.id, admin] as const),
+  );
+  const admins = [...adminsById.values()]
+    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 
   let firebaseUsers: Record<string, { lastLoginAt?: string; createdAt?: string }> = {};
   try {

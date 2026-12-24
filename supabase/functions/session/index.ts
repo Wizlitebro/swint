@@ -47,7 +47,7 @@ Deno.serve(async (req) => {
       }).select().single());
     } else if (!profile && body.onboard) {
       const { role, title, school_id, academic_unit_id, department_id, programme_id, cohort_id, full_name, matric_number } = body.onboard;
-      if (!['student', 'lecturer', 'general_course_rep', 'non_academic_staff'].includes(role)) return json({ error: 'Choose student, lecturer, General Course Rep or non-academic staff.' }, 400);
+      if (!['student', 'lecturer', 'non_academic_staff'].includes(role)) return json({ error: 'Choose student, lecturer or non-academic staff.' }, 400);
       if (body.onboard.registration_confirmed !== true) {
         return json({ error: 'Confirm that your institution and academic details are correct before completing onboarding.' }, 400);
       }
@@ -65,7 +65,7 @@ Deno.serve(async (req) => {
       }
       let selectedUnitId: string | null = null;
       let selectedDepartmentId: string | null = null;
-      if (role !== 'non_academic_staff') {
+      if (role === 'student') {
         const { data: unit } = await db.from('academic_units').select('id')
           .eq('id', academic_unit_id).eq('school_id', school_id).eq('active', true).maybeSingle();
         if (!unit) return json({ error: 'Choose a faculty or school at your selected institution.' }, 400);
@@ -77,7 +77,7 @@ Deno.serve(async (req) => {
       }
       let selectedProgrammeId: string | null = null;
       let selectedCohortId: string | null = null;
-      if (role === 'student' || role === 'general_course_rep') {
+      if (role === 'student') {
         const { data: selectedProgramme } = await db.from('academic_programmes').select('id')
           .eq('id', programme_id).eq('department_id', department_id).eq('active', true).maybeSingle();
         if (!selectedProgramme) return json({ error: 'Choose a programme in your selected department.' }, 400);
@@ -96,15 +96,6 @@ Deno.serve(async (req) => {
         matric_number: normalizedMatric,
         approved: role === 'student' || role === 'non_academic_staff',
       }).select().single());
-      if (role === 'general_course_rep' && profile) {
-        await db.from('general_course_rep_assignments').insert({
-          rep_id: profile.id,
-          school_id: school_id,
-          department_id: selectedDepartmentId,
-          programme_id: selectedProgrammeId,
-          cohort_id: selectedCohortId,
-        });
-      }
     } else if (profile && isSuper && profile.role !== 'super_admin') {
       ({ data: profile } = await db.from('profiles').update({
         role: 'super_admin', active_role: 'super_admin', previous_role: null,
@@ -129,12 +120,29 @@ Deno.serve(async (req) => {
       }
     }
 
+    let passkeyRequired = false;
+    const activeRole = profile?.active_role || profile?.role;
+    if (profile && ['super_admin', 'institution_admin'].includes(activeRole)) {
+      if (profile.passkey_required_after && new Date(profile.passkey_required_after).getTime() <= Date.now()) {
+        const { count, error: passkeyCountError } = await db.from('passkey_credentials')
+          .select('credential_id', { count: 'exact', head: true })
+          .eq('user_id', uid);
+        if (passkeyCountError) throw passkeyCountError;
+        passkeyRequired = !count;
+      }
+    }
+
     const token = await new SignJWT({ role: 'authenticated', email })
       .setProtectedHeader({ alg: 'HS256' }).setSubject(uid).setAudience('authenticated')
       .setIssuedAt().setExpirationTime('1h')
       .sign(new TextEncoder().encode(Deno.env.get('SB_JWT_SECRET')!));
     const sessionProfile = profile
-      ? { ...profile, base_role: profile.primary_role || profile.role, role: profile.active_role || profile.role }
+      ? {
+          ...profile,
+          base_role: profile.primary_role || profile.role,
+          role: profile.active_role || profile.role,
+          passkey_required: passkeyRequired,
+        }
       : null;
     return json({ token, profile: sessionProfile, institutionTheme, institutionThemeError });
   } catch (e) {

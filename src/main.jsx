@@ -4,6 +4,8 @@ import { BrowserRouter } from 'react-router-dom';
 import App from './App.jsx';
 import { AuthProvider } from './auth.jsx';
 import { SiteSettingsProvider } from './siteSettings.jsx';
+import { AmbientAudioProvider } from './components/AmbientAudioContext.jsx';
+import { SoundEffectsProvider } from './components/SoundEffectsContext.jsx';
 import { initializeDeviceEnvironment } from './deviceEnvironment.js';
 import './styles.css';
 
@@ -52,5 +54,5 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
 }
 
 createRoot(document.getElementById('root')).render(
-  <BrowserRouter><SiteSettingsProvider><AuthProvider><App /></AuthProvider></SiteSettingsProvider></BrowserRouter>
+  <BrowserRouter><SiteSettingsProvider><AuthProvider><AmbientAudioProvider><SoundEffectsProvider><App /></SoundEffectsProvider></AmbientAudioProvider></AuthProvider></SiteSettingsProvider></BrowserRouter>
 );

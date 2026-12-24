@@ -7,7 +7,8 @@ async function hashToken(token: string) {
 
 Deno.serve(handler(async (req) => {
   const actor = await requireUser(req);
-  if (!['super_admin','institution_admin'].includes(actor.role)) throw new HttpError(403, 'Only administrators can invite General Course Reps.');
+  const actorRole = actor.active_role || actor.role;
+  if (!['super_admin','institution_admin'].includes(actorRole)) throw new HttpError(403, 'Only administrators can invite General Course Reps.');
   const body = await req.json().catch(() => null);
   const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
   const schoolId = typeof body?.school_id === 'string' ? body.school_id : '';
@@ -16,6 +17,9 @@ Deno.serve(handler(async (req) => {
   const cohortId = typeof body?.cohort_id === 'string' ? body.cohort_id : '';
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, 'Enter a valid email.');
   if (!schoolId || !departmentId || !programmeId || !cohortId) throw new HttpError(400, 'Choose institution, department, programme and cohort.');
+  if (actorRole === 'institution_admin' && schoolId !== actor.school_id) {
+    throw new HttpError(403, 'You can only invite General Course Reps for your own institution.');
+  }
 
   const { data: department, error: departmentError } = await db.from('departments').select('id,name,school_id').eq('id', departmentId).eq('school_id', schoolId).maybeSingle();
   if (departmentError) throw departmentError;

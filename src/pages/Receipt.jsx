@@ -64,7 +64,7 @@ async function qrWithLogo(value) {
   const moduleCount = qrMatrix.modules.size;
   const quietModules = 5;
   const totalModules = moduleCount + quietModules * 2;
-  const modulePx = Math.max(8, Math.floor(460 / totalModules));
+  const modulePx = Math.max(10, Math.ceil(640 / totalModules));
   const canvasSize = totalModules * modulePx;
 
   const canvas = document.createElement('canvas');
@@ -77,40 +77,64 @@ async function qrWithLogo(value) {
   context.fillStyle = '#ffffff';
   context.fillRect(0, 0, canvasSize, canvasSize);
 
+  const finderPositions = [
+    { row: 0, col: 0 },
+    { row: 0, col: moduleCount - 7 },
+    { row: moduleCount - 7, col: 0 },
+  ];
+  const inFinderZone = (row, col) => finderPositions.some(({ row: startRow, col: startCol }) => (
+    row >= startRow - 1 && row <= startRow + 7
+    && col >= startCol - 1 && col <= startCol + 7
+  ));
+
   context.fillStyle = dark;
   for (let row = 0; row < moduleCount; row += 1) {
     for (let col = 0; col < moduleCount; col += 1) {
-      if (qrMatrix.modules.get(row, col)) {
-        context.fillRect(
-          (col + quietModules) * modulePx,
-          (row + quietModules) * modulePx,
-          modulePx,
-          modulePx
-        );
-      }
+      if (!qrMatrix.modules.get(row, col) || inFinderZone(row, col)) continue;
+      const centerX = (col + quietModules + 0.5) * modulePx;
+      const centerY = (row + quietModules + 0.5) * modulePx;
+      context.beginPath();
+      context.arc(centerX, centerY, modulePx * 0.39, 0, Math.PI * 2);
+      context.fill();
     }
   }
 
-  const logo = await loadImage('/favicon.png').catch(() => null);
-  if (logo) {
-    const matrixPx = moduleCount * modulePx;
-    // Keep the center badge small (~15% of matrix width) so ECC-H decodes reliably.
-    const clearRadius = Math.floor(matrixPx * 0.075);
-    const center = canvasSize / 2;
+  const drawRoundedSquare = (x, y, size, radius, color) => {
     context.beginPath();
-    context.arc(center, center, clearRadius, 0, Math.PI * 2);
-    context.fillStyle = '#ffffff';
+    context.moveTo(x + radius, y);
+    context.arcTo(x + size, y, x + size, y + size, radius);
+    context.arcTo(x + size, y + size, x, y + size, radius);
+    context.arcTo(x, y + size, x, y, radius);
+    context.arcTo(x, y, x + size, y, radius);
+    context.closePath();
+    context.fillStyle = color;
     context.fill();
-
-    const logoDrawSize = Math.floor(clearRadius * 1.38);
-    context.drawImage(
-      logo,
-      center - logoDrawSize / 2,
-      center - logoDrawSize / 2,
-      logoDrawSize,
-      logoDrawSize
-    );
+  };
+  for (const { row, col } of finderPositions) {
+    const x = (col + quietModules) * modulePx;
+    const y = (row + quietModules) * modulePx;
+    drawRoundedSquare(x, y, modulePx * 7, modulePx * 0.9, dark);
+    drawRoundedSquare(x + modulePx, y + modulePx, modulePx * 5, modulePx * 0.65, '#ffffff');
+    drawRoundedSquare(x + modulePx * 2, y + modulePx * 2, modulePx * 3, modulePx * 0.42, dark);
   }
+
+  const logo = await loadImage('/favicon.png');
+  const matrixPx = moduleCount * modulePx;
+  const clearRadius = Math.floor(matrixPx * 0.075);
+  const center = canvasSize / 2;
+  context.beginPath();
+  context.arc(center, center, clearRadius, 0, Math.PI * 2);
+  context.fillStyle = '#ffffff';
+  context.fill();
+
+  const logoDrawSize = Math.floor(clearRadius * 1.38);
+  context.drawImage(
+    logo,
+    center - logoDrawSize / 2,
+    center - logoDrawSize / 2,
+    logoDrawSize,
+    logoDrawSize
+  );
 
   return canvas.toDataURL('image/png');
 }
@@ -230,7 +254,7 @@ export default function Receipt({ shared = false }) {
       return () => { active = false; };
     }
     sb.from('payments')
-      .select('id,tx_code,status,total_kobo,amount_kobo,payer_name,payer_identifier,paid_at,provider,item:items(title,image_urls,payee_name,programme:academic_programmes(name,department:departments(name,academic_unit:academic_units(name),school:schools(short_name,name))),cohort:academic_cohorts(name),course:courses(code,title,lecturer_name))')
+      .select('id,tx_code,status,total_kobo,amount_kobo,estimated_gateway_fee_kobo,payer_name,payer_identifier,paid_at,provider,item:items(title,image_urls,payee_name,programme:academic_programmes(name,department:departments(name,academic_unit:academic_units(name),school:schools(short_name,name))),cohort:academic_cohorts(name),course:courses(code,title,lecturer_name))')
       .eq('id', id)
       .maybeSingle()
       .then(({ data, error }) => {
@@ -264,7 +288,7 @@ export default function Receipt({ shared = false }) {
       .channel(`receipt-live:${id}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'payments', filter: `id=eq.${id}` }, () => {
         sb.from('payments')
-          .select('id,tx_code,status,total_kobo,amount_kobo,payer_name,payer_identifier,paid_at,provider,item:items(title,image_urls,payee_name,programme:academic_programmes(name,department:departments(name,academic_unit:academic_units(name),school:schools(short_name,name))),cohort:academic_cohorts(name),course:courses(code,title,lecturer_name))')
+          .select('id,tx_code,status,total_kobo,amount_kobo,estimated_gateway_fee_kobo,payer_name,payer_identifier,paid_at,provider,item:items(title,image_urls,payee_name,programme:academic_programmes(name,department:departments(name,academic_unit:academic_units(name),school:schools(short_name,name))),cohort:academic_cohorts(name),course:courses(code,title,lecturer_name))')
           .eq('id', id)
           .maybeSingle()
           .then(({ data, error }) => {
@@ -466,6 +490,8 @@ export default function Receipt({ shared = false }) {
     lecturerName && payeeName && lecturerName.toLowerCase() !== payeeName.toLowerCase()
   );
   const itemImage = p.item?.image_urls?.[0];
+  const payerProviderFee = Number(p.estimated_gateway_fee_kobo || 0);
+  const payerSwintFee = Math.max(0, Number(p.total_kobo || 0) - Number(p.amount_kobo || 0) - payerProviderFee);
 
   return (
     <CaptureProtection label={p.payer_name || p.tx_code} className="receipt-capture-protected">
@@ -523,6 +549,22 @@ export default function Receipt({ shared = false }) {
               <div className="receipt-divider"></div>
 
               <div className="receipt-rows">
+                <div className="receipt-row">
+                  <span className="row-label">Item price</span>
+                  <span className="row-value currency">{naira(p.amount_kobo)}</span>
+                </div>
+                {payerSwintFee > 0 && (
+                  <div className="receipt-row">
+                    <span className="row-label">Swint' fee</span>
+                    <span className="row-value currency">{naira(payerSwintFee)}</span>
+                  </div>
+                )}
+                {payerProviderFee > 0 && (
+                  <div className="receipt-row">
+                    <span className="row-label">Estimated provider fee</span>
+                    <span className="row-value currency">{naira(payerProviderFee)}</span>
+                  </div>
+                )}
                 <div className="receipt-row">
                   <span className="row-label">Paid by</span>
                   <span className="row-value">{p.payer_name}</span>

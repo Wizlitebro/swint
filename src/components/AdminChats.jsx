@@ -3,6 +3,7 @@ import PillSelect from './PillSelect.jsx';
 import { sb } from '../supabase';
 import { useAuth } from '../auth.jsx';
 import { ArrowUp, Trash2 } from 'lucide-react';
+import { useConfirmDialog } from './ConfirmDialog.jsx';
 
 export default function AdminChats() {
   const { profile } = useAuth();
@@ -17,6 +18,7 @@ export default function AdminChats() {
   const [busy, setBusy] = useState(false);
   const [replyTo, setReplyTo] = useState(null);
   const [swipeStart, setSwipeStart] = useState(null);
+  const { confirm, dialog: confirmationDialog } = useConfirmDialog();
 
   const loadThreads = useCallback(async () => {
     const { data, error: loadError } = await sb
@@ -152,7 +154,15 @@ export default function AdminChats() {
   };
 
   const deleteChat = async () => {
-    if (!threadId || !window.confirm('Delete this entire chat permanently?')) return;
+    if (!threadId) return;
+    const confirmed = await confirm({
+      title: 'Delete this chat permanently?',
+      message: 'This will permanently remove the entire conversation and its messages.',
+      confirmLabel: 'Delete chat',
+      cancelLabel: 'Keep chat',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
     setBusy(true);
     try {
       const { error: deleteError } = await sb.from('support_requests').delete().eq('id', threadId);
@@ -270,6 +280,7 @@ export default function AdminChats() {
           )}
         </div>
       </div>
+      {confirmationDialog}
     </section>
   );
 }

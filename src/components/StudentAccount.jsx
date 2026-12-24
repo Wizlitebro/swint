@@ -5,6 +5,9 @@ import { hasMultipleRoles, useAuth } from '../auth.jsx';
 import { sb } from '../supabase';
 import NotificationSettings from './NotificationSettings';
 import DisplayNameEditor from './DisplayNameEditor.jsx';
+import PasskeyManagement from './PasskeyManagement.jsx';
+import { AmbientAudioPreference } from './AmbientAudioControls.jsx';
+import SoundEffectsPreference from './SoundEffectsPreference.jsx';
 import { sortAcademicProgression } from '../lib/academicOrdering.js';
 
 export default function StudentAccount() {
@@ -231,6 +234,9 @@ export default function StudentAccount() {
     {hasMultipleRoles(profile) && <Link className="btn btn-ghost" to="/role-select">Switch role</Link>}
     <DisplayNameEditor />
     <NotificationSettings />
+    <AmbientAudioPreference />
+    <SoundEffectsPreference />
+    <PasskeyManagement />
     <section className="panel account-panel" aria-labelledby="account-title">
       <div className="account-heading">
         <div>

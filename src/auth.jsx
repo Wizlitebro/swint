@@ -4,6 +4,7 @@ import { Navigate, useLocation } from 'react-router-dom';
 import { auth } from './firebase';
 import { loadSession, clearSession } from './session';
 import { sb } from './supabase';
+import RefreshExperience from './components/RefreshExperience.jsx';
 
 const Ctx = createContext({ user: null, profile: null, ready: false });
 export const useAuth = () => useContext(Ctx);
@@ -13,6 +14,7 @@ const SWITCHABLE_ROLE_ORDER = ['student', 'lecturer', 'institution_admin', 'gene
 export const switchableRolesFor = (profile) => {
   const candidates = new Set([
     ...(Array.isArray(profile?.available_roles) ? profile.available_roles : []),
+    profile?.primary_role,
     profile?.base_role,
     profile?.previous_role,
     profile?.role,
@@ -27,7 +29,8 @@ export const hasMultipleRoles = (profile) => switchableRolesFor(profile).length 
 export const profileDisplayName = (profile) => profile?.display_name || profile?.full_name || '';
 export const isPrimaryRole = (profile) => {
   if (!profile) return false;
-  if (profile.base_role) return profile.role === profile.base_role;
+  const primaryRole = profile.base_role || profile.primary_role;
+  if (primaryRole) return profile.role === primaryRole;
   return !hasMultipleRoles(profile);
 };
 
@@ -83,26 +86,17 @@ export const homeFor = (role) => ({
 }[role] || '/login');
 
 // roles omitted = any signed-in, verified user with a profile
-export function RequireAuth({ roles, children, allowOfflineReceipt = false }) {
+export function RequireAuth({ roles, children, allowOfflineReceipt = false, allowAdminPasskeySetup = false }) {
   const { user, profile, ready, needsOnboarding, error, refresh } = useAuth();
   const location = useLocation();
   if (!ready) {
     const paymentRoute = /^\/(receipt\/|pay\/return)/.test(location.pathname);
-    if (paymentRoute) {
-      return (
-        <div className="refresh-experience" role="status" aria-live="polite" aria-label="Loading payment receipt">
-          <div className="refresh-experience-content">
-            <div className="refresh-wordmark" aria-label="Swint">
-              <span className="refresh-wordmark-text"><span>S</span><span>w</span><span>i</span><span>n</span><span>t</span></span>
-              <span className="refresh-apostrophe">'</span>
-            </div>
-            <div className="refresh-progress" aria-hidden="true"><span /></div>
-            <p>Bringing your payment updates together — just a moment while we confirm everything securely.</p>
-          </div>
-        </div>
-      );
-    }
-    return <p className="wrap" style={{ padding: '4rem 0' }}>Loading...</p>;
+    return paymentRoute
+      ? <RefreshExperience label="Loading payment receipt" />
+      : <RefreshExperience
+        label="Loading Swint"
+        message="Getting everything ready — secure payments, your classes, and campus updates are just moments away."
+      />;
   }
   if (!user) return <Navigate to="/login" replace state={{ from: location }} />;
   if (!user.emailVerified) return <Navigate to="/verify-email" replace state={{ from: location }} />;
@@ -122,6 +116,13 @@ export function RequireAuth({ roles, children, allowOfflineReceipt = false }) {
   }
   if (needsOnboarding) return <Navigate to="/onboarding" replace />;
   if (roles && !roles.includes(profile.role)) return <Navigate to={homeFor(profile.role)} replace />;
+  if (
+    profile.passkey_required
+    && ['super_admin', 'institution_admin'].includes(profile.role)
+    && !allowAdminPasskeySetup
+  ) {
+    return <Navigate to="/admin-security" replace state={{ from: location }} />;
+  }
   return children;
 }
 

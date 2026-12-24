@@ -3,6 +3,7 @@ import { sb } from '../supabase';
 import { fn } from '../api';
 import { naira } from './DashShell.jsx';
 import PaymentProviderLogo from './PaymentProviderLogo.jsx';
+import { estimateProviderFeeKobo } from '../../shared/payment-fees.ts';
 
 const NAMES = { paystack: 'Paystack', opay: 'OPay', flutterwave: 'Flutterwave' };
 export default function PayPanel({ item, onClose }) {
@@ -21,6 +22,11 @@ export default function PayPanel({ item, onClose }) {
       window.removeEventListener('online', updateOnline);
       window.removeEventListener('offline', updateOnline);
     };
+  }, []);
+  useEffect(() => {
+    const resetAfterReturn = () => setBusy(false);
+    window.addEventListener('pageshow', resetAfterReturn);
+    return () => window.removeEventListener('pageshow', resetAfterReturn);
   }, []);
   useEffect(() => {
     let active = true;
@@ -67,7 +73,18 @@ export default function PayPanel({ item, onClose }) {
     : fee.mode === 'flat'
       ? (successfulSales >= (fee.free_successful_sales || 100) ? Math.max(0, Number(fee.flat_fee_kobo || 5000)) : 0)
       : Math.round((item.amount_kobo * (fee.percent_bps || 10)) / 10000);
-  const total = item.amount_kobo + (fee?.bearer === 'payee' ? 0 : feeKobo);
+  const platformFeeBearer = item.platform_fee_bearer || fee?.bearer || 'payee';
+  const providerFeeBearer = item.provider_fee_bearer || 'payee';
+  const payerPlatformFeeKobo = platformFeeBearer === 'payer' ? feeKobo : 0;
+  const providerFeeEstimate = providerFeeBearer === 'payer' && fee?.provider_fee_estimates_enabled === true
+    ? estimateProviderFeeKobo(
+      item.amount_kobo + payerPlatformFeeKobo,
+      fee?.provider_fee_estimate,
+    )
+    : null;
+  const providerFeeEstimateKobo = providerFeeEstimate ?? 0;
+  const providerFeePayer = providerFeeBearer === 'payer' && providerFeeEstimate !== null;
+  const total = item.amount_kobo + payerPlatformFeeKobo + (providerFeeEstimateKobo || 0);
   const availableProviders = (Array.isArray(item.providers) ? item.providers : []).filter((method) => (
     creatorGateways.includes(method)
     && ((method === 'paystack' && paymentMethods?.paystack_enabled !== false)
@@ -100,9 +117,11 @@ export default function PayPanel({ item, onClose }) {
       {!online && <p className="note" role="status">Payments need an internet connection. Your saved receipts and transaction references remain available offline.</p>}
       <dl className="sum">
         <div><dt>Price</dt><dd className="currency">{naira(item.amount_kobo)}</dd></div>
-        {fee?.bearer !== 'payee' && feeKobo > 0 && <div><dt>Swint' fee</dt><dd className="currency">{naira(feeKobo)}</dd></div>}
+        {payerPlatformFeeKobo > 0 && <div><dt>Swint' fee</dt><dd className="currency">{naira(payerPlatformFeeKobo)}</dd></div>}
+        {providerFeePayer && <div><dt>Estimated {NAMES[provider] || 'provider'} fee</dt><dd className="currency">{naira(providerFeeEstimateKobo)}</dd></div>}
         <div className="tot"><dt>You pay</dt><dd className="currency">{fee ? naira(total) : '...'}</dd></div>
       </dl>
+      {providerFeePayer && <p className="note">The provider fee is an estimate. The collector absorbs any difference from the gateway's actual fee.</p>}
       <section className="payment-options-card" aria-labelledby="checkout-payment-options-title">
         <h4 id="checkout-payment-options-title">Payment Options</h4>
         <p>Select an online payment option to get paid</p>

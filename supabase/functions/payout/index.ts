@@ -72,7 +72,7 @@ Deno.serve(handler(async (req) => {
     const accountName = await Flutterwave.verifyAccount(bankCode, accountNumber);
     if (body.action === 'flutterwave-resolve') return json({ account_name: accountName });
 
-    const subaccountId = await Flutterwave.createSubaccount({
+    const { subaccountId, reused } = await Flutterwave.createOrReuseSubaccount({
       account_bank: bankCode,
       account_number: accountNumber,
       business_name: me.full_name,
@@ -80,7 +80,7 @@ Deno.serve(handler(async (req) => {
       country: 'NG',
       split_type: 'percentage',
       split_value: 1,
-    });
+    }, accountName);
     await saveCreatorAccount({
       creatorId: me.id,
       gateway: 'flutterwave',
@@ -91,7 +91,11 @@ Deno.serve(handler(async (req) => {
       accountNumber,
       accountName,
     });
-    return json({ gateway: 'flutterwave', subaccount_id: subaccountId, message: 'Flutterwave subaccount created and connected.' });
+    return json({
+      gateway: 'flutterwave',
+      subaccount_id: subaccountId,
+      message: reused ? 'Your existing Flutterwave subaccount was recovered and connected.' : 'Flutterwave subaccount created and connected.',
+    });
   }
 
   if (!env('PAYSTACK_SECRET_KEY').trim()) {

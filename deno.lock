@@ -1,0 +1,30 @@
+{
+  "version": "5",
+  "specifiers": {
+    "jsr:@simplewebauthn/server@14.2.1": "14.2.1"
+  },
+  "jsr": {
+    "@simplewebauthn/server@14.2.1": {
+      "integrity": "817008ce7ee426e41b16ccf9f5ca35c10e7272d9e405017631414fab4c99d812"
+    }
+  },
+  "workspace": {
+    "packageJson": {
+      "dependencies": [
+        "npm:@simplewebauthn/browser@^14.2.0",
+        "npm:@supabase/supabase-js@^2.46.1",
+        "npm:@vitejs/plugin-react@^4.3.4",
+        "npm:autoprefixer@^10.4.20",
+        "npm:firebase@^10.14.1",
+        "npm:lucide-react@^1.89.0",
+        "npm:postcss@^8.4.49",
+        "npm:qrcode@^1.5.4",
+        "npm:react-dom@^18.3.1",
+        "npm:react-router-dom@^6.28.0",
+        "npm:react@^18.3.1",
+        "npm:tailwindcss@^3.4.17",
+        "npm:vite@^5.4.11"
+      ]
+    }
+  }
+}

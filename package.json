@@ -6,9 +6,11 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build && node scripts/generate-sw.js",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:sound-effects": "node --test scripts/sound-effects.test.mjs"
   },
   "dependencies": {
+    "@simplewebauthn/browser": "^14.2.0",
     "@supabase/supabase-js": "^2.46.1",
     "firebase": "^10.14.1",
     "lucide-react": "^1.89.0",

@@ -7,9 +7,16 @@ import { useAuth } from '../auth';
 export default function NotificationSettings() {
   const { profile } = useAuth();
   const [enabled, setEnabled] = useState(false);
+  const [remindersEnabled, setRemindersEnabled] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [remindersBusy, setRemindersBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const [remindersError, setRemindersError] = useState('');
+  const [remindersMessage, setRemindersMessage] = useState('');
+  const hasStudentRole = profile?.role === 'student'
+    || profile?.primary_role === 'student'
+    || profile?.available_roles?.includes('student');
 
   useEffect(() => {
     if (!profile?.id) return;
@@ -17,13 +24,19 @@ export default function NotificationSettings() {
     Promise.all([
       sb.rpc('get_push_subscription_status'),
       'serviceWorker' in navigator ? navigator.serviceWorker.getRegistration('/').then((registration) => registration?.pushManager.getSubscription()) : Promise.resolve(null),
-    ]).then(([subscriptionResult, browserSubscription]) => {
+      sb.rpc('get_payment_reminders_enabled'),
+    ]).then(([subscriptionResult, browserSubscription, remindersResult]) => {
       if (!active) return;
       if (subscriptionResult.error) {
         setError(`Could not check notification status: ${subscriptionResult.error.message}`);
-        return;
+      } else {
+        setEnabled(Boolean(subscriptionResult.data && browserSubscription));
       }
-      setEnabled(Boolean(subscriptionResult.data && browserSubscription));
+      if (remindersResult.error) {
+        setRemindersError(`Could not check reminder preference: ${remindersResult.error.message}`);
+      } else {
+        setRemindersEnabled(Boolean(remindersResult.data));
+      }
     }).catch((statusError) => {
       if (active) setError(statusError.message || 'Could not check notification status.');
     });
@@ -84,6 +97,26 @@ export default function NotificationSettings() {
     }
   };
 
+  const setPaymentReminders = async (nextEnabled) => {
+    setRemindersBusy(true);
+    setRemindersError('');
+    setRemindersMessage('');
+    try {
+      const { error: preferenceError } = await sb.rpc('set_payment_reminders_enabled', {
+        p_enabled: nextEnabled,
+      });
+      if (preferenceError) throw preferenceError;
+      setRemindersEnabled(nextEnabled);
+      setRemindersMessage(nextEnabled
+        ? 'Payment reminders enabled. You will be reminded 3 days and 1 day before an item is due.'
+        : 'Payment reminders disabled.');
+    } catch (preferenceError) {
+      setRemindersError(`Could not update payment reminders: ${preferenceError.message}`);
+    } finally {
+      setRemindersBusy(false);
+    }
+  };
+
   return (
     <section className="portal-account-panel notification-settings" aria-labelledby="notification-settings-title">
       <div className="portal-account-panel-heading">
@@ -95,6 +128,22 @@ export default function NotificationSettings() {
       <button type="button" className="btn btn-ghost btn-sm" onClick={enabled ? disable : enable} disabled={busy}>
         {busy ? 'Please wait…' : enabled ? 'Disable notifications' : 'Enable notifications'}
       </button>
+      {hasStudentRole && (
+        <div className="notification-reminders">
+          <label className="notification-reminder-toggle">
+            <input
+              type="checkbox"
+              checked={remindersEnabled}
+              disabled={remindersBusy}
+              onChange={(event) => setPaymentReminders(event.target.checked)}
+            />
+            <span><b>Payment due reminders</b><small>Opt in to push reminders 3 days and 1 day before open items are due.</small></span>
+          </label>
+          {remindersEnabled && !enabled && <p className="note">Enable device notifications on this browser to receive reminders here.</p>}
+          {remindersError && <p className="error" role="alert">{remindersError}</p>}
+          {remindersMessage && <p className="ok" role="status">{remindersMessage}</p>}
+        </div>
+      )}
     </section>
   );
 }

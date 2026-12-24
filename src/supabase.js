@@ -1,8 +1,9 @@
 import { createClient } from '@supabase/supabase-js';
 import { getToken } from './session';
+export const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || 'missing';
 export const sb = createClient(
   import.meta.env.VITE_SUPABASE_URL || 'https://missing.supabase.co',
-  import.meta.env.VITE_SUPABASE_ANON_KEY || 'missing',
+  supabaseAnonKey,
   { accessToken: getToken }
 );
 

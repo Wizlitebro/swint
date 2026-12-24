@@ -11,6 +11,8 @@ export default function LecturerAcademicDirectory() {
   const [unitId, setUnitId] = useState('');
   const [departments, setDepartments] = useState([]);
   const [departmentId, setDepartmentId] = useState('');
+  const [departmentalUnits, setDepartmentalUnits] = useState([]);
+  const [departmentalUnitName, setDepartmentalUnitName] = useState('');
   const [programmes, setProgrammes] = useState([]);
   const [programmeId, setProgrammeId] = useState('');
   const [cohorts, setCohorts] = useState([]);
@@ -63,6 +65,16 @@ export default function LecturerAcademicDirectory() {
 
   useEffect(() => { loadUnits(); }, [loadUnits]);
   useEffect(() => { loadDepartments(); }, [loadDepartments]);
+
+  const loadDepartmentalUnits = useCallback(async () => {
+    if (!departmentId) { setDepartmentalUnits([]); return; }
+    const { data, error: loadError } = await sb.from('departmental_units')
+      .select('id,name,active').eq('department_id', departmentId).order('name');
+    if (loadError) { setError(`Could not load departmental units: ${loadError.message}`); return; }
+    setDepartmentalUnits(data || []);
+  }, [departmentId]);
+
+  useEffect(() => { loadDepartmentalUnits(); }, [loadDepartmentalUnits]);
   useEffect(() => { loadProgrammes(); }, [loadProgrammes]);
   useEffect(() => { loadCohorts(); }, [loadCohorts]);
 
@@ -201,6 +213,24 @@ export default function LecturerAcademicDirectory() {
         ))}</ul>
       </>}
       {selectedDepartment && <>
+        <h3>{selectedDepartment.name} departmental units</h3>
+        <form className="inline-form directory-entry-form" onSubmit={(event) => addEntry(
+          event,
+          'departmental_units',
+          { department_id: departmentId, name: departmentalUnitName.trim() },
+          () => setDepartmentalUnitName(''),
+          'Departmental unit added.',
+          loadDepartmentalUnits,
+        )}>
+          <input className="input" placeholder="Departmental unit name" value={departmentalUnitName} onChange={(event) => setDepartmentalUnitName(event.target.value)} required />
+          <button className="btn btn-primary" disabled={busy || !selectedDepartment.active || !selectedUnit?.active}>Add departmental unit</button>
+        </form>
+        <ul className="rows">{departmentalUnits.map((unit) => (
+          <li key={unit.id}>
+            <span>{unit.name}<small>{unit.active ? 'Active' : 'Inactive'}</small></span>
+            {entryActions('departmental_units', unit, loadDepartmentalUnits)}
+          </li>
+        ))}</ul>
         <h3>{selectedDepartment.name} programmes</h3>
         <form className="inline-form directory-entry-form" onSubmit={(event) => addEntry(
           event,

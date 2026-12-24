@@ -21,6 +21,15 @@ npx firebase-tools deploy --only hosting --project YOUR_FIREBASE_PROJECT_ID
 
 `firebase.json` serves the generated `dist` directory and rewrites app routes to `index.html`.
 
+## Passkey sign-in
+
+1. Apply `supabase/migrations/084_passkey_authentication.sql` after the existing migrations.
+2. Ensure Supabase Edge Function secrets include `FIREBASE_PROJECT_ID` and a matching Firebase service account, either `FIREBASE_SERVICE_ACCOUNT_JSON` or `FIREBASE_SERVICE_ACCOUNT_EMAIL` plus `FIREBASE_SERVICE_ACCOUNT_PRIVATE_KEY`. The private key must be the full PKCS#8 PEM from the service-account JSON, including the `BEGIN PRIVATE KEY` and `END PRIVATE KEY` lines; literal `\n` line breaks are supported. Keep these credentials server-side.
+3. Deploy the function with `supabase functions deploy webauthn --no-verify-jwt --project-ref YOUR_PROJECT_REF`.
+4. Passkey enrollment and sign-in currently require the secure canonical origin `https://swint-2027.web.app`. Users first create and verify a regular Swint account, then add or remove passkeys in **My Account**. Email/password and Google remain available. Administrator enrollment deadlines and access enforcement are added by migration 085.
+
+If the production domain changes, update the WebAuthn relying-party ID and expected origin in `supabase/functions/webauthn/index.ts` and the origin checks in `src/pages/Auth.jsx` and `src/components/PasskeyManagement.jsx` before deploying.
+
 ## Progressive Web App and offline use
 
 The production build generates `dist/sw.js` and serves the PWA manifest. On the first online visit, the service worker caches the app shell and bundled images; up to 150 images loaded from other hosts are cached as they are viewed. Opening an already viewed route works offline when its app files are cached.
@@ -33,7 +42,7 @@ Successful receipts viewed while signed in are saved in that browser for offline
 2. Add these secrets (Supabase > Edge Functions > Secrets, or `supabase secrets set ...`):
    PAYSTACK_SECRET_KEY     (Paystack dashboard > Settings > API keys. Use the TEST key first)
    OPAY_MERCHANT_ID, OPAY_PUBLIC_KEY, OPAY_SECRET_KEY   (OPay merchant dashboard, sandbox first)
-   OPAY_BASE_URL           (https://testapi.opaycheckout.com for sandbox; https://liveapi.opaycheckout.com for live)
+   OPAY_BASE_URL           (required: https://testapi.opaycheckout.com for sandbox; https://liveapi.opaycheckout.com for live)
    APP_URL                 (http://localhost:5173 while testing; https://swint-2027.web.app in production)
    In production, set this to `https://swint-2027.web.app` without a route or trailing slash. `pay-init` appends `/pay/return` and `/student` to this value. A localhost value here sends students back to localhost after checkout.
 3. Deploy every function:
@@ -92,6 +101,7 @@ The campus-payment illustration is bundled locally; the app does not fetch artwo
 6. The footer defaults to `builds2027@gmail.com` and WhatsApp `+234 813 798 1597`. Social profile icons stay unlinked until their URLs are entered in Site settings.
 7. The two-row marquee uses the single brand lineup saved by migration 010 in both rows; the second row moves in the opposite direction. It includes banks, payment providers, and Federal Polytechnic Nekede. Only names with bundled artwork are shown; logos retain their brand colors on transparent backgrounds and identify brands only, not endorsements or a promise that a provider is enabled.
 8. Logo sources and reuse terms are documented in `public/bank-logos/LICENSE.md`.
+9. To propagate favicon changes, apply `supabase/migrations/083_realtime_site_settings.sql` and deploy `supabase functions deploy site-manifest --remote=nuukknqtpugtknqyygbp --no-verify-jwt`. Open browser tabs update from the site-settings realtime event; installed-app icon refresh timing is controlled by each browser/OS, and existing iOS home-screen icons may need to be added again.
 
 # Step 11: Admin and lecturer account workflows
 
@@ -241,6 +251,35 @@ Paystack-hosted test card details and any test-bank information can change; use 
 3. OPay uses a platform-ledger account and does not create a subaccount. Its callback is checked with OPay's HMAC-SHA3-512 signature and then cross-verified through OPay's signed payment-status API.
 4. Paystack, Flutterwave, and OPay availability can be toggled independently in Super Admin → Payments. Collectors configure each provider separately under **Where your money goes**; items can accept multiple configured gateways, with one selected as the preferred checkout option.
 5. In the lecturer item form, **Save as Draft** keeps an item private and non-payable. Publish it from **Your items** after selecting an enabled, configured gateway.
+
+## Production account and fee settlement checklist
+
+- **Paystack live access:** Complete verification in the Paystack dashboard for the account type you are legally eligible to use. If you do not have CAC business registration, ask Paystack Support whether an individual or sole-proprietor account can be activated for your use case; do not submit another business's or invented documents. Once Paystack enables Live Mode, copy the Live Secret Key from **Settings → API Keys & Webhooks** into the production Supabase project's Edge Function Secrets as `PAYSTACK_SECRET_KEY`. Never paste it into chat, source code, or a `VITE_` variable. Reconnect collector bank accounts while using the live key so their Paystack subaccounts are created in the live environment.
+- **OPay production:** OPay requires an approved merchant account and its merchant ID, public key, and secret/private key. Set all three as Supabase Edge Function Secrets, and explicitly set `OPAY_BASE_URL=https://liveapi.opaycheckout.com` for production (the sandbox URL is `https://testapi.opaycheckout.com`). Super Admin → Payments reports whether OPay credentials are configured and whether the endpoint is live or sandbox. A personal OPay wallet is not a substitute for merchant API credentials.
+- **Swint fee:** Super Admin → Fees controls the fee model and who bears it. The fee total in Swint is accounting data; it is not proof that the provider actually settled that amount to Swint. Verify the platform transaction-charge allocation and settlement statement in each provider's merchant dashboard with a small live transaction before relying on fee income. Configure Swint's own settlement bank account in the provider dashboard and reconcile provider statements against Swint payment records.
+- **OPay payouts:** OPay is configured as a platform ledger, not an automatic split to each collector. Transfer the collector's net amount from the OPay merchant account using your approved payout process, then use Super Admin → Payments → **Mark as paid out** only after confirming the transfer. That button records the payout in Swint; it does not initiate a bank transfer. Keep the remaining fee amount and payout receipts in your reconciliation records.
+
+Provider documentation: [Paystack split payments](https://paystack.com/docs/payments/split-payments/), [Paystack API keys](https://paystack.com/docs/), [OPay cashier production endpoint](https://documentation.opaycheckout.com/cashier-create.html), [OPay payment status and signing](https://documentation.opaycheckout.com/query-payment-status.html), and [OPay API signature](https://documentation.opaycheckout.com/api-signature.html).
+
+## Step 19: payment and administrator hardening
+
+1. Apply `supabase/migrations/085_admin_passkey_policy_and_payment_status_audit.sql` after migration 084. It blocks new self-assigned General Course Rep onboarding and deactivates assignments without a matching accepted invitation; Institution Admin invitations are restricted to their own institution. It also records payment status changes from that point onward (older history cannot be reconstructed) and adds scheduled admin passkey enforcement.
+2. The existing Super Admin must enroll a passkey immediately after this migration. Institution Admins receive 14 days from migration/role assignment. Admin access stays available only on the enrollment screen until a passkey is registered. A device PIN/passcode, biometric unlock, or security key can satisfy the authenticator prompt; Swint does not create or store a separate PIN.
+3. Configure `PAYMENT_REMINDER_CRON_SECRET` as a Supabase Edge Function secret and store the same random secret plus the project URL in Supabase Vault:
+
+   ```sql
+   select vault.create_secret('https://YOUR_PROJECT_REF.supabase.co', 'swint_project_url');
+   select vault.create_secret('YOUR_RANDOM_CRON_SECRET', 'swint_payment_reminder_cron_secret');
+   ```
+
+   The migration schedules a dispatcher every 15 minutes. It waits until both Vault entries exist before invoking the reminder function. Keep the cron secret private and never commit it. The Firebase service-account secret used by existing push announcements (`FCM_SERVICE_ACCOUNT_JSON`) must also be configured.
+4. Deploy the changed functions, including the shared FCM sender:
+
+   ```sh
+   supabase functions deploy session pay-init pay-status create-general-course-rep-invite send-notifications send-payment-reminders --no-verify-jwt --project-ref YOUR_PROJECT_REF
+   ```
+
+5. Students can opt in to payment reminders under **My Account → Device notifications**. Reminders are sent 3 days and 1 day before an open item’s deadline, only to opted-in users with active push notifications. The QR image is redesigned; receipt content and layout are unchanged.
 
 ## Step 18: platform analytics, alerts, support routing, and lecturer photos
 

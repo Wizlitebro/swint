@@ -22,6 +22,9 @@ export default function CourseRepDashboard({ courses = [] }) {
   const [reason, setReason] = useState('');
   const [amount, setAmount] = useState('');
   const [deadline, setDeadline] = useState('');
+  const [feeSettings, setFeeSettings] = useState(null);
+  const [platformFeeBearer, setPlatformFeeBearer] = useState('payee');
+  const [providerFeeBearer, setProviderFeeBearer] = useState('payee');
   const [requests, setRequests] = useState(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -58,6 +61,17 @@ export default function CourseRepDashboard({ courses = [] }) {
 
   useEffect(() => { loadRequests(); }, [loadRequests]);
 
+  useEffect(() => {
+    sb.from('platform_settings').select('value').eq('key', 'fee').maybeSingle()
+      .then(({ data, error: settingsError }) => {
+        if (settingsError || !data) {
+          setError(`Could not load fee settings${settingsError ? `: ${settingsError.message}` : '.'}`);
+          return;
+        }
+        setFeeSettings(data.value);
+      });
+  }, []);
+
   const submit = async (event) => {
     event.preventDefault();
     setError('');
@@ -81,6 +95,10 @@ export default function CourseRepDashboard({ courses = [] }) {
       setError('Choose a future payment deadline.');
       return;
     }
+    if (!feeSettings) {
+      setError('Fee settings are still loading. Try again shortly.');
+      return;
+    }
 
     setBusy(true);
     try {
@@ -90,6 +108,8 @@ export default function CourseRepDashboard({ courses = [] }) {
         amount_kobo: amountKobo,
         deadline: dueAt?.toISOString() || null,
         providers: ['paystack'],
+        platform_fee_bearer: platformFeeBearer,
+        provider_fee_bearer: providerFeeBearer,
         image_urls: [],
         status: 'closed',
         rep_approval_status: 'pending',
@@ -154,6 +174,21 @@ export default function CourseRepDashboard({ courses = [] }) {
                 <span>Payment deadline <small>(optional)</small></span>
                 <input className="input" type="datetime-local" value={deadline} onChange={(event) => setDeadline(event.target.value)} />
               </label>
+              <label className="field">
+                <span>Who pays Swint' fee?</span>
+                <PillSelect className="input" value={platformFeeBearer} onChange={(event) => setPlatformFeeBearer(event.target.value)}>
+                  <option value="payee">The collector</option>
+                  <option value="payer">The student</option>
+                </PillSelect>
+              </label>
+              <label className="field">
+                <span>Who pays Paystack's provider fee?</span>
+                <PillSelect className="input" value={providerFeeBearer} onChange={(event) => setProviderFeeBearer(event.target.value)}>
+                  <option value="payee">The collector</option>
+                  <option value="payer">The student (estimated)</option>
+                </PillSelect>
+              </label>
+              <p className="student-rep-note">Provider fee estimates are set by the Super Admin; the collector absorbs any difference from Paystack's actual fee.</p>
               <p className="student-rep-note"><ShieldCheck size={16} aria-hidden="true" />Requests stay closed until approved. Once approved, students in this course cohort can see and pay for them.</p>
               {error && <p className="error" role="alert">{error}</p>}
               {message && <p className="ok" role="status">{message}</p>}

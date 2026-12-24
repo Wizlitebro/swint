@@ -4,6 +4,8 @@ import { ArrowLeft, ArrowRight, BookOpen, CalendarDays, Check, CircleCheck, Copy
 import Logo from '../components/Logo.jsx';
 import Footer from '../components/Footer.jsx';
 import HamburgerMenu from '../components/HamburgerMenu.jsx';
+import PaymentProviderLogo from '../components/PaymentProviderLogo.jsx';
+import { AmbientAudioToggle } from '../components/AmbientAudioControls.jsx';
 import { sb } from '../supabase';
 import { useSiteSettings } from '../siteSettings.jsx';
 import { useAuth } from '../auth.jsx';
@@ -246,7 +248,6 @@ function PaymentJourneyPreview() {
     const timer = setTimeout(() => {
       if (activeStep === journeySteps.length - 1) {
         setActiveStep(0);
-        setPlaying(false);
       } else {
         setActiveStep(activeStep + 1);
       }
@@ -282,7 +283,7 @@ function PaymentJourneyPreview() {
             <h3>{journeySteps[activeStep].label}</h3>
             <p>{[
               'Check the course, amount and due date before checkout.',
-              "Swint' waits for the payment provider to confirm the transaction.",
+              "Choose a provider. Swint' waits for that provider to confirm the transaction before marking it paid.",
               'Find the paid item, receipt reference and verification status in your dashboard.',
             ][activeStep]}</p>
             <button className="btn btn-ghost btn-sm journey-play" type="button" aria-pressed={playing}
@@ -292,7 +293,7 @@ function PaymentJourneyPreview() {
             </button>
           </div>
           <div className="journey-screen" key={activeStep} role="group" aria-label={`Preview: ${journeySteps[activeStep].label}`}>
-            <div className="journey-screen-top"><b>SWINT<span>•</span></b><small>{activeStep === 2 ? 'SAMPLE RECEIPT' : 'STUDENT DASHBOARD'}</small></div>
+            <div className="journey-screen-top"><b>Swint'</b><small>{activeStep === 2 ? 'SAMPLE RECEIPT' : 'STUDENT DASHBOARD'}</small></div>
             {activeStep === 0 && (
               <div className="journey-screen-body">
                 <div className="journey-screen-heading"><div><span>OPEN ITEM</span><b>Course handout</b></div><strong>₦1,500</strong></div>
@@ -304,12 +305,32 @@ function PaymentJourneyPreview() {
             {activeStep === 1 && (
               <div className="journey-screen-body journey-payment">
                 <span className="journey-screen-label">PAYMENT STATUS</span>
-                <div className="journey-provider-row"><img src="/bank-logos/paystack.svg" alt="Paystack" /><strong>₦1,500</strong></div>
-                <div className="journey-status-row">
-                  <ShieldCheck size={19} aria-hidden="true" />
-                  <div><b>Awaiting confirmation</b><span>Swint' checks Paystack's response before marking this paid.</span></div>
-                </div>
-                <div className="journey-provider-foot"><Check size={14} aria-hidden="true" />Secure provider checkout</div>
+                <ul className="journey-providers" aria-label="Available payment providers">
+                  <li className="journey-provider-card journey-provider-paystack">
+                    <div className="journey-provider-row"><PaymentProviderLogo provider="paystack" /><strong>₦1,500</strong></div>
+                    <div className="journey-status-row">
+                      <ShieldCheck size={19} aria-hidden="true" />
+                      <div><b>Awaiting confirmation</b><span>Swint' checks Paystack's response before marking this paid.</span></div>
+                    </div>
+                    <div className="journey-provider-foot"><Check size={14} aria-hidden="true" />Secure provider checkout</div>
+                  </li>
+                  <li className="journey-provider-card journey-provider-opay">
+                    <div className="journey-provider-row"><PaymentProviderLogo provider="opay" /><strong>₦1,500</strong></div>
+                    <div className="journey-status-row">
+                      <ShieldCheck size={19} aria-hidden="true" />
+                      <div><b>Awaiting confirmation</b><span>Swint' checks OPay's response before marking this paid.</span></div>
+                    </div>
+                    <div className="journey-provider-foot"><Check size={14} aria-hidden="true" />Secure provider checkout</div>
+                  </li>
+                  <li className="journey-provider-card journey-provider-flutterwave">
+                    <div className="journey-provider-row"><PaymentProviderLogo provider="flutterwave" /><strong>₦1,500</strong></div>
+                    <div className="journey-status-row">
+                      <ShieldCheck size={19} aria-hidden="true" />
+                      <div><b>Awaiting confirmation</b><span>Swint' checks Flutterwave's response before marking this paid.</span></div>
+                    </div>
+                    <div className="journey-provider-foot"><Check size={14} aria-hidden="true" />Secure provider checkout</div>
+                  </li>
+                </ul>
               </div>
             )}
             {activeStep === 2 && (
@@ -428,9 +449,10 @@ export default function Landing() {
   const banks = [...new Set((settings.banks || []).filter((name) => bankLogos[name]))];
 
   return (
-    <div className="landing-page">
+    <div className={`landing-page${settings.ambientAudioEnabled ? ' ambient-audio-enabled' : ''}`}>
       <header className="wrap nav">
         <Logo animated scrolled={isScrolled} />
+        <AmbientAudioToggle className="landing-audio-control" />
         <HamburgerMenu label="Open main menu" className="landing-menu">
           <nav className="menu-items" aria-label="Main navigation">
             <a className="menu-item" href="#how"><ExternalLink size={18} aria-hidden="true" />How it works</a>

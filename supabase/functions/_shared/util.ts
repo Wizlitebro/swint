@@ -21,6 +21,16 @@ export class HttpError extends Error {
 
 export const env = (k: string) => Deno.env.get(k) ?? '';
 
+export async function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs = 8000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 let _db: SupabaseClient | null = null;
 export const getDb = () => {
   if (!_db) {
@@ -87,6 +97,18 @@ export async function requireUser(req: Request) {
   const { data } = await getDb().from('profiles').select('*').eq('id', identity.id).maybeSingle();
   if (!data) throw new HttpError(401, 'Log in again.');
   if (data.disabled_at) throw new HttpError(403, 'This account has been disabled. Contact Swint support for help.');
+  const activeRole = data.active_role || data.role;
+  if (
+    ['super_admin', 'institution_admin'].includes(activeRole)
+    && data.passkey_required_after
+    && new Date(data.passkey_required_after).getTime() <= Date.now()
+  ) {
+    const { count, error } = await getDb().from('passkey_credentials')
+      .select('credential_id', { count: 'exact', head: true })
+      .eq('user_id', identity.id);
+    if (error) throw error;
+    if (!count) throw new HttpError(403, 'Add a passkey to your administrator account before continuing.');
+  }
   return data;
 }
 

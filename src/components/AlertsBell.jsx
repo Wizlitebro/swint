@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import PillSelect from './PillSelect.jsx';
-import { Bell, RefreshCw, Send, Trash2, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Bell, RefreshCw, Send, Trash2, X } from 'lucide-react';
 import { useAuth } from '../auth.jsx';
+import { useSiteSettings, versionedAssetUrl } from '../siteSettings.jsx';
 import { invokeFunction, sb } from '../supabase';
 import { messagingReady } from '../firebase';
 import { onMessage } from 'firebase/messaging';
@@ -33,6 +34,7 @@ function saveAlertIds(key, ids) {
 
 export default function AlertsBell() {
   const { profile } = useAuth();
+  const { settings, faviconRevision } = useSiteSettings();
   const readStorageKey = `swint:alerts:read:${profile.id}`;
   const dismissedStorageKey = `swint:alerts:dismissed:${profile.id}`;
   const [open, setOpen] = useState(false);
@@ -42,6 +44,8 @@ export default function AlertsBell() {
   const [message, setMessage] = useState('');
   const [announcements, setAnnouncements] = useState([]);
   const [responses, setResponses] = useState([]);
+  const [activeAnnouncementIndex, setActiveAnnouncementIndex] = useState(0);
+  const [announcementDirection, setAnnouncementDirection] = useState('next');
   const [readIds, setReadIds] = useState(() => storedAlertIds(readStorageKey));
   const [dismissedIds, setDismissedIds] = useState(() => storedAlertIds(dismissedStorageKey));
   const [schools, setSchools] = useState([]);
@@ -58,6 +62,13 @@ export default function AlertsBell() {
     ...announcements.map((announcement) => `announcement:${announcement.id}`),
     ...responses.map((response) => `response:${response.id}`),
   ];
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = previousOverflow; };
+  }, [open]);
 
   const markAsRead = useCallback((ids) => {
     const next = [...new Set([...readIds, ...ids])];
@@ -129,7 +140,7 @@ export default function AlertsBell() {
         if (Notification.permission !== 'granted') return;
         const notification = new Notification(payload.notification?.title || payload.data?.title || 'Swint notification', {
           body: payload.notification?.body || payload.data?.body || '',
-          icon: '/favicon.png',
+          icon: versionedAssetUrl(settings.faviconIcons.pwa192, faviconRevision),
           data: { url: payload.data?.url || '/' },
         });
         notification.onclick = () => {
@@ -139,7 +150,7 @@ export default function AlertsBell() {
       });
     });
     return () => unsubscribe();
-  }, []);
+  }, [faviconRevision, settings.faviconIcons.pwa192]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -214,8 +225,22 @@ export default function AlertsBell() {
     && !dismissedIds.includes(`announcement:${announcement.id}`));
   const visibleResponses = responses.filter((response) =>
     !dismissedIds.includes(`response:${response.id}`));
+  const activeAnnouncement = visibleAnnouncements[activeAnnouncementIndex];
   const count = alertIds.filter((id) => !readIds.includes(id) && !dismissedIds.includes(id)).length;
   const needsSchool = form.scope === 'institution' || (form.scope === 'role' && form.target_role !== 'super_admin');
+  const moveAnnouncement = (offset) => {
+    if (!visibleAnnouncements.length) return;
+    setAnnouncementDirection(offset < 0 ? 'previous' : 'next');
+    setActiveAnnouncementIndex((index) => (index + offset + visibleAnnouncements.length) % visibleAnnouncements.length);
+  };
+  const selectAnnouncement = (index) => {
+    setAnnouncementDirection(index < activeAnnouncementIndex ? 'previous' : 'next');
+    setActiveAnnouncementIndex(index);
+  };
+
+  useEffect(() => {
+    setActiveAnnouncementIndex((index) => Math.min(index, Math.max(visibleAnnouncements.length - 1, 0)));
+  }, [visibleAnnouncements.length]);
 
   return (
     <div className="global-alerts" ref={rootRef}>
@@ -250,31 +275,67 @@ export default function AlertsBell() {
           ) : !visibleAnnouncements.length && !visibleResponses.length ? (
             <p className="global-alerts-empty">No announcements or account updates.</p>
           ) : (
-            <div className="global-alerts-list">
-              {visibleAnnouncements.map((announcement) => {
-                const id = `announcement:${announcement.id}`;
-                return <article key={id} className={`global-alert-entry swint-announcement-card${readIds.includes(id) ? '' : ' is-unread'}`}>
-                  <span className="swint-announcement-mark" aria-hidden="true">!</span>
-                  <div className="swint-announcement-heading">
-                    <b>Important</b>
-                    <strong>Notice</strong>
-                    <i aria-hidden="true" />
+            <div className="global-alerts-content">
+              {activeAnnouncement && (
+                <div className="testimonial-carousel global-announcement-carousel" aria-label="Platform announcements">
+                  <div className="testimonial-stage">
+                    <article key={activeAnnouncement.id} className="testimonial-story" data-direction={announcementDirection}>
+                      <div className="testimonial-card global-announcement-card">
+                        <img
+                          className="global-announcement-mark"
+                          src="/images/swint-announcement-glass-mark.png"
+                          alt=""
+                          aria-hidden="true"
+                        />
+                        <span className="testimonial-story-label">SWINT' ANNOUNCEMENT</span>
+                        <h3>{activeAnnouncement.title || 'Important Notice'}</h3>
+                        <div className="testimonial-divider" />
+                        <p>{activeAnnouncement.body}</p>
+                        <small className="global-announcement-date">{new Date(activeAnnouncement.created_at).toLocaleDateString('en-NG', { dateStyle: 'medium' })}</small>
+                        <div className="global-announcement-actions">
+                          {!readIds.includes(`announcement:${activeAnnouncement.id}`) && <button type="button" className="global-alert-read" onClick={() => markAsRead([`announcement:${activeAnnouncement.id}`])}>Mark as read</button>}
+                          {canPublish && <button type="button" className="global-announcement-delete" onClick={() => remove(activeAnnouncement)}><Trash2 size={14} aria-hidden="true" />Delete</button>}
+                          <button type="button" className="global-alert-dismiss" aria-label={`Dismiss ${activeAnnouncement.title || 'announcement'}`} onClick={() => dismissAlert(`announcement:${activeAnnouncement.id}`)}><X size={15} aria-hidden="true" /></button>
+                        </div>
+                      </div>
+                    </article>
                   </div>
-                  <p>{announcement.body}</p>
-                  {canPublish && <button type="button" aria-label={`Delete ${announcement.title}`} onClick={() => remove(announcement)}><Trash2 size={15} aria-hidden="true" />Delete</button>}
-                  {!readIds.includes(id) && <button type="button" className="global-alert-read" onClick={() => markAsRead([id])}>Mark as read</button>}
-                  <button type="button" className="global-alert-dismiss" aria-label={`Dismiss ${announcement.title}`} onClick={() => dismissAlert(id)}><X size={15} aria-hidden="true" /></button>
-                </article>;
-              })}
-              {visibleResponses.map((response) => {
-                const id = `response:${response.id}`;
-                return <article key={id} className={`global-alert-entry${readIds.includes(id) ? '' : ' is-unread'}`}>
-                  <div><b>Admin replied: {response.subject}</b><small>{response.status.replace('_', ' ')}</small></div>
-                  <p>{response.admin_response}</p>
-                  {!readIds.includes(id) && <button type="button" className="global-alert-read" onClick={() => markAsRead([id])}>Mark as read</button>}
-                  <button type="button" className="global-alert-dismiss" aria-label={`Dismiss reply about ${response.subject}`} onClick={() => dismissAlert(id)}><X size={15} aria-hidden="true" /></button>
-                </article>;
-              })}
+                  {visibleAnnouncements.length > 1 && (
+                    <nav className="testimonial-controls" aria-label="Announcement navigation">
+                      <button className="testimonial-arrow" type="button" aria-label="Previous announcement" onClick={() => moveAnnouncement(-1)}><ArrowLeft size={17} aria-hidden="true" /></button>
+                      <div className="testimonial-pagination" role="group" aria-label="Choose an announcement">
+                        {visibleAnnouncements.map((announcement, index) => (
+                          <button
+                            className={`testimonial-dot${index === activeAnnouncementIndex ? ' is-active' : ''}`}
+                            key={announcement.id}
+                            type="button"
+                            aria-label={`Show announcement ${index + 1}`}
+                            aria-current={index === activeAnnouncementIndex ? 'true' : undefined}
+                            onClick={() => selectAnnouncement(index)}
+                          />
+                        ))}
+                        <span className="testimonial-count" aria-live="polite">
+                          {String(activeAnnouncementIndex + 1).padStart(2, '0')} / {String(visibleAnnouncements.length).padStart(2, '0')}
+                        </span>
+                      </div>
+                      <button className="testimonial-arrow" type="button" aria-label="Next announcement" onClick={() => moveAnnouncement(1)}><ArrowRight size={17} aria-hidden="true" /></button>
+                    </nav>
+                  )}
+                </div>
+              )}
+              {visibleResponses.length > 0 && (
+                <div className="global-alerts-list" tabIndex={0} aria-label="Account updates">
+                  {visibleResponses.map((response) => {
+                    const id = `response:${response.id}`;
+                    return <article key={id} className={`global-alert-entry${readIds.includes(id) ? '' : ' is-unread'}`}>
+                      <div><b>Admin replied: {response.subject}</b><small>{response.status.replace('_', ' ')}</small></div>
+                      <p>{response.admin_response}</p>
+                      {!readIds.includes(id) && <button type="button" className="global-alert-read" onClick={() => markAsRead([id])}>Mark as read</button>}
+                      <button type="button" className="global-alert-dismiss" aria-label={`Dismiss reply about ${response.subject}`} onClick={() => dismissAlert(id)}><X size={15} aria-hidden="true" /></button>
+                    </article>;
+                  })}
+                </div>
+              )}
             </div>
           )}
         </section>

@@ -39,14 +39,29 @@ firebase.initializeApp({
 });
 
 const firebaseMessaging = firebase.messaging();
-firebaseMessaging.onBackgroundMessage((payload) => {
+const SITE_MANIFEST_URL = 'https://nuukknqtpugtknqyygbp.supabase.co/functions/v1/site-manifest';
+
+async function getNotificationIcon() {
+  try {
+    const response = await fetch(SITE_MANIFEST_URL, { cache: 'no-store' });
+    if (!response.ok) throw new Error('Manifest request failed with status ' + response.status + '.');
+    const manifest = await response.json();
+    return manifest.icons?.find((icon) => icon.sizes === '192x192')?.src || '/favicon-192.png';
+  } catch (error) {
+    console.error('Could not load the current Swint notification icon:', error);
+    return '/favicon-192.png';
+  }
+}
+
+firebaseMessaging.onBackgroundMessage(async (payload) => {
   const title = payload.notification?.title || payload.data?.title || 'Swint\\' notification';
   const body = payload.notification?.body || payload.data?.body || '';
   const url = payload.data?.url || '/';
+  const icon = await getNotificationIcon();
   return self.registration.showNotification(title, {
     body,
-    icon: '/favicon.png',
-    badge: '/favicon.png',
+    icon,
+    badge: icon,
     data: { url },
   });
 });

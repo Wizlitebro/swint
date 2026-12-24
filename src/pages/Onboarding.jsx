@@ -14,7 +14,7 @@ const PROFILE_TITLES = {
 
 export default function Onboarding() {
   const nav = useNavigate();
-  const { user, onboard } = useAuth();
+  const { user, onboard, ready } = useAuth();
   const [schools, setSchools] = useState(null);
   const [units, setUnits] = useState(null);
   const [departments, setDepartments] = useState(null);
@@ -24,15 +24,22 @@ export default function Onboarding() {
   const [registrationConfirmed, setRegistrationConfirmed] = useState(false);
   const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
   useEffect(() => {
+    if (!ready || !user) return undefined;
+    let active = true;
+    setSchools(null);
     sb.from('schools').select('id,name,short_name').eq('active', true).order('name')
       .then(({ data, error }) => {
+        if (!active) return;
         if (error) setErr('Could not load institutions. Refresh the page and try again.');
-        else setSchools(data);
+        else setSchools(data || []);
       })
-      .catch(() => setErr('Could not load institutions. Refresh the page and try again.'));
-  }, []);
+      .catch(() => {
+        if (active) setErr('Could not load institutions. Refresh the page and try again.');
+      });
+    return () => { active = false; };
+  }, [ready, user]);
   useEffect(() => {
-    if (!f.school_id || f.role === 'non_academic_staff') { setUnits([]); return; }
+    if (!f.school_id || f.role !== 'student') { setUnits([]); return; }
     let active = true;
     setUnits(null);
     setDepartments(null);
@@ -55,7 +62,7 @@ export default function Onboarding() {
     return () => { active = false; };
   }, [f.school_id, f.role]);
   useEffect(() => {
-    if (!f.academic_unit_id || f.role === 'non_academic_staff') { setDepartments([]); return; }
+    if (!f.academic_unit_id || f.role !== 'student') { setDepartments([]); return; }
     let active = true;
     setDepartments(null);
     sb.from('departments').select('id,name').eq('academic_unit_id', f.academic_unit_id).eq('active', true).order('name')
@@ -75,7 +82,7 @@ export default function Onboarding() {
     return () => { active = false; };
   }, [f.academic_unit_id, f.role]);
   useEffect(() => {
-    if (!f.department_id || f.role === 'non_academic_staff') { setProgrammes([]); return; }
+    if (!f.department_id || f.role !== 'student') { setProgrammes([]); return; }
     let active = true;
     setProgrammes(null);
     setCohorts(null);
@@ -96,7 +103,7 @@ export default function Onboarding() {
     return () => { active = false; };
   }, [f.department_id, f.role]);
   useEffect(() => {
-    if (!f.programme_id || f.role === 'non_academic_staff') { setCohorts([]); return; }
+    if (!f.programme_id || f.role !== 'student') { setCohorts([]); return; }
     let active = true;
     setCohorts(null);
     sb.from('academic_cohorts').select('id,name').eq('programme_id', f.programme_id).eq('active', true).order('name')
@@ -144,7 +151,7 @@ export default function Onboarding() {
           ))}
         </div>
         <p className="note">General Course Reps are assigned to a cohort by an Institution Admin through an email invitation from the Institution Admin portal.</p>
-        {f.role === 'lecturer' && <p className="note">Lecturer accounts are checked by a Swint' administrator before you can collect payments.</p>}
+        {f.role === 'lecturer' && <p className="note">Enter your name and institution to request lecturer access. A Super Admin or institution administrator must approve your account before you can collect payments.</p>}
         {f.role === 'non_academic_staff' && <p className="note">Create a personal account with your institution. Academic details are not required. Institution Admin access is granted separately through an invitation.</p>}
         <label className="field">
           <span>Title <small>(optional)</small></span>
@@ -167,17 +174,18 @@ export default function Onboarding() {
         )}
         <label className="field"><span>Institution</span>
           <PillSelect className="input" value={f.school_id} onChange={(e) => setF({ ...f, school_id: e.target.value, academic_unit_id: '', department_id: '', programme_id: '', cohort_id: '' })} required>
-            <option value="" disabled>Select your school</option>
+            <option value="" disabled>{schools === null ? 'Loading institutions...' : schools.length ? 'Select your school' : 'No active institutions available'}</option>
             {(schools || []).map((s) => <option key={s.id} value={s.id}>{s.name} ({s.short_name})</option>)}
           </PillSelect>
+          {schools?.length === 0 && <small className="note" role="status">No active institutions are available. Contact Swint' support for help.</small>}
         </label>
-        {f.role !== 'non_academic_staff' && <label className="field"><span>Faculty or school</span>
+        {f.role === 'student' && <label className="field"><span>Faculty or school</span>
           <PillSelect className="input" value={f.academic_unit_id} onChange={(e) => setF({ ...f, academic_unit_id: e.target.value, department_id: '', programme_id: '', cohort_id: '' })} disabled={!f.school_id || units === null || units.length === 0} required>
             <option value="">{!f.school_id ? 'Choose an institution first' : units === null ? 'Loading faculties and schools...' : units.length ? 'Select your faculty or school' : 'No faculties or schools listed yet'}</option>
             {(units || []).map((unit) => <option key={unit.id} value={unit.id}>{unit.unit_type === 'faculty' ? 'Faculty' : 'School'} · {unit.name}</option>)}
           </PillSelect>
         </label>}
-        {f.role !== 'non_academic_staff' && <label className="field"><span>Department</span>
+        {f.role === 'student' && <label className="field"><span>Department</span>
           <PillSelect className="input" value={f.department_id} onChange={(e) => setF({ ...f, department_id: e.target.value, programme_id: '', cohort_id: '' })} disabled={!f.academic_unit_id || departments === null || departments.length === 0} required>
             <option value="">{!f.academic_unit_id ? 'Choose a faculty or school first' : departments === null ? 'Loading departments...' : departments.length ? 'Select your department' : 'No departments listed yet'}</option>
             {(departments || []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
@@ -198,7 +206,7 @@ export default function Onboarding() {
             <small className="note">Choose the class or cohort that should see and pay for its own course collections.</small>
           </label>
         </>}
-        {f.role !== 'non_academic_staff' && f.school_id && (!units?.length || !departments?.length || (f.role === 'student' && (!programmes?.length || !cohorts?.length))) && (
+        {f.role === 'student' && f.school_id && (!units?.length || !departments?.length || !programmes?.length || !cohorts?.length) && (
           <p className="note">If an entry is missing, ask a Super Admin to add it to the institution directory.</p>
         )}
         <label className="checks onboarding-registration-confirmation">
@@ -208,12 +216,14 @@ export default function Onboarding() {
             onChange={(event) => setRegistrationConfirmed(event.target.checked)}
             required
           />
-          <span>{f.role === 'non_academic_staff'
+          <span>{f.role === 'lecturer'
+            ? 'I confirm my name and institution are correct. I understand my lecturer request must be approved before I can collect payments.'
+            : f.role === 'non_academic_staff'
             ? 'I confirm my name and institution are correct. I understand institution changes after onboarding require a complaint to Support for Super Admin review.'
             : 'I confirm that my institution and academic details are correct. I understand institution changes after onboarding require a complaint to Support for Super Admin review.'}</span>
         </label>
         {err && <p className="error" role="alert">{err}</p>}
-        <button className="btn btn-primary btn-block" disabled={busy || !registrationConfirmed || (f.role === 'student' && !f.matric_number.trim())}>{busy ? 'Saving...' : 'Continue'}</button>
+        <button className="btn btn-primary btn-block" disabled={busy || !schools?.length || !f.school_id || !registrationConfirmed || (f.role === 'student' && !f.matric_number.trim())}>{busy ? 'Saving...' : 'Continue'}</button>
       </form>
     </Shell>
   );

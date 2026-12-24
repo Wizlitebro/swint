@@ -5,6 +5,9 @@ import { hasMultipleRoles, profileDisplayName, useAuth } from '../auth';
 import HamburgerMenu from '../components/HamburgerMenu.jsx';
 import Logo from '../components/Logo.jsx';
 import DisplayNameEditor from '../components/DisplayNameEditor.jsx';
+import PasskeyManagement from '../components/PasskeyManagement.jsx';
+import { AmbientAudioDashboardStatus, AmbientAudioPreference } from '../components/AmbientAudioControls.jsx';
+import SoundEffectsPreference from '../components/SoundEffectsPreference.jsx';
 
 export default function GeneralCourseRep() {
   const { profile } = useAuth();
@@ -110,6 +113,7 @@ export default function GeneralCourseRep() {
       <main className="wrap general-course-rep">
         <header className="general-course-rep-heading">
           <div><p className="eyebrow">GENERAL COURSE REP</p><h1>{greeting}, {firstName}</h1><p className="general-course-rep-heading-subtitle">Department cohort progress</p></div>
+          <AmbientAudioDashboardStatus />
           {hasMultipleRoles(profile) && <Link className="btn btn-ghost" to="/role-select">Switch role</Link>}
         </header>
         {!assignments.length ? <p className="empty">No department/cohort assignment is active.</p> : (
@@ -159,6 +163,9 @@ export default function GeneralCourseRep() {
           </button>
           <div id="general-course-rep-account-content" className="general-course-rep-account-content" hidden={!accountOpen}>
             <DisplayNameEditor />
+            <AmbientAudioPreference />
+            <SoundEffectsPreference />
+            <PasskeyManagement />
           </div>
         </section>
       </main>

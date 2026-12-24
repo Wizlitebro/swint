@@ -250,10 +250,10 @@ export default function Received({ items = [] }) {
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('all');
   const [itemId, setItemId] = useState('all');
+  const loadRequest = useRef(0);
 
-  useEffect(() => {
-    let active = true;
-    setRows(null);
+  const loadPayments = useCallback(async () => {
+    const request = ++loadRequest.current;
     setError('');
     const itemIds = items.map((item) => item.id);
     const itemBatches = [];
@@ -262,12 +262,14 @@ export default function Received({ items = [] }) {
       .select('id,item_id,payer_id,payer_name,tx_code,provider,provider_ref,flag,amount_kobo,total_kobo,status,paid_at,created_at,item:items(id,title)')
       .order('paid_at', { ascending: false, nullsFirst: false });
 
-    Promise.all([
-      fetchAllPages(() => selectPayments().eq('payee_id', profile.id)),
-      Promise.all(itemBatches.map((batch) => fetchAllPages(() => selectPayments().in('item_id', batch)))).then((batches) => batches.flat()),
-      fetchAllPages(() => sb.rpc('lecturer_paid_student_profiles', { p_item_id: null })),
-    ]).then(([payeePayments, ownedItemPayments, students]) => {
-      if (!active) return;
+    try {
+      const [payeePayments, ownedItemBatches, students] = await Promise.all([
+        fetchAllPages(() => selectPayments().eq('payee_id', profile.id)),
+        Promise.all(itemBatches.map((batch) => fetchAllPages(() => selectPayments().in('item_id', batch)))),
+        fetchAllPages(() => sb.rpc('lecturer_paid_student_profiles', { p_item_id: null })),
+      ]);
+      if (request !== loadRequest.current) return;
+      const ownedItemPayments = ownedItemBatches.flat();
       const byPaymentId = new Map([...payeePayments, ...ownedItemPayments].map((payment) => [payment.id, payment]));
       const studentsByPayment = new Map(students.map((student) => [`${student.item_id}:${student.payer_id}`, student]));
       setRows([...byPaymentId.values()].map((payment) => {
@@ -278,11 +280,28 @@ export default function Received({ items = [] }) {
           matric_number: student?.matric_number || '',
         };
       }).sort((a, b) => new Date(b.paid_at || b.created_at) - new Date(a.paid_at || a.created_at)));
-    }).catch((loadError) => {
-      if (active) setError(`Could not load received payments: ${loadError.message}`);
-    });
-    return () => { active = false; };
+    } catch (loadError) {
+      if (request === loadRequest.current) setError(`Could not load received payments: ${loadError.message}`);
+    }
   }, [items, profile.id]);
+
+  useEffect(() => {
+    setRows(null);
+    loadPayments();
+    return () => { loadRequest.current += 1; };
+  }, [loadPayments]);
+
+  useEffect(() => {
+    let hasConnected = false;
+    const channel = sb
+      .channel(`lecturer-received-payments:${profile.id}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'payments' }, () => { loadPayments(); })
+      .subscribe((channelStatus) => {
+        if (channelStatus === 'SUBSCRIBED' && hasConnected) loadPayments();
+        if (channelStatus === 'SUBSCRIBED') hasConnected = true;
+      });
+    return () => { sb.removeChannel(channel); };
+  }, [loadPayments, profile.id]);
 
   const filteredRows = useMemo(() => (rows || []).filter((payment) => {
     if (status !== 'all' && payment.status !== status) return false;

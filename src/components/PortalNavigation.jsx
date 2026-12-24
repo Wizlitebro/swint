@@ -11,7 +11,7 @@ export function usePortalNavigation(activeSection, setActiveSection, storageKey)
     setLoading(true);
     setActiveSection(section);
     if (storageKey) sessionStorage.setItem(storageKey, section);
-    if (timer.current !== null) return;
+    clearTimeout(timer.current);
     timer.current = setTimeout(() => {
       timer.current = null;
       setLoading(false);

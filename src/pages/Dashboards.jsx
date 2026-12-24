@@ -2,11 +2,12 @@ import { useEffect, useState, useCallback } from 'react';
 import PillSelect from '../components/PillSelect.jsx';
 import { hasMultipleRoles, profileDisplayName, useAuth } from '../auth.jsx';
 import { invokeFunction, sb } from '../supabase';
+import { fn } from '../api';
 import { auth } from '../firebase';
 import { signOut } from 'firebase/auth';
 import Logo from '../components/Logo.jsx';
 import AcademicDoodleBackground from '../components/AcademicDoodleBackground.jsx';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight, BookOpen, Building2, CheckCircle2, CircleDollarSign,
   Clock3, CreditCard, ExternalLink, GraduationCap, LayoutDashboard, Menu, MessageSquare, ShieldCheck, BadgeCheck,
@@ -24,6 +25,10 @@ import LecturerVerify from '../components/LecturerVerify.jsx';
 import SupportInbox from '../components/SupportInbox.jsx';
 import LocationSharingMenuItem from '../components/LocationSharingMenuItem.jsx';
 import AlertsBell from '../components/AlertsBell.jsx';
+import { AmbientAudioDashboardStatus, AmbientAudioPreference } from '../components/AmbientAudioControls.jsx';
+import SoundEffectsPreference from '../components/SoundEffectsPreference.jsx';
+import { useSoundEffects } from '../components/SoundEffectsContext.jsx';
+import { isPaidPaymentTransition } from '../soundEffects';
 import SupportAgentButton from '../components/SupportAgentButton.jsx';
 import PortalAccountFooter from '../components/PortalAccountFooter.jsx';
 import { sortAcademicProgression } from '../lib/academicOrdering.js';
@@ -36,6 +41,7 @@ import { CollectionBars } from '../components/Charts.jsx';
 import { PortalNavigationLoader, usePortalNavigation } from '../components/PortalNavigation.jsx';
 import NotificationSettings from '../components/NotificationSettings';
 import DisplayNameEditor from '../components/DisplayNameEditor.jsx';
+import PasskeyManagement from '../components/PasskeyManagement.jsx';
 import UserChats from '../components/UserChats.jsx';
 import ConfirmDialog from '../components/ConfirmDialog.jsx';
 
@@ -147,7 +153,7 @@ function CoursesTab({ compact = false, onEnrollmentChanged, onBrowseCourses }) {
 }
 
 const Empty = ({ children }) => <p className="empty">{children}</p>;
-const ITEM_COLS = 'id,title,description,image_urls,amount_kobo,deadline,providers,selected_gateway,is_draft,status,closed_at,payee_id,payee_name,created_by,archived_at,course_id,programme:academic_programmes(name,department:departments(name,academic_unit:academic_units(name),school:schools(short_name,name))),cohort:academic_cohorts(name),course:courses(code,title,lecturer_name)';
+const ITEM_COLS = 'id,title,description,image_urls,amount_kobo,deadline,providers,selected_gateway,platform_fee_bearer,provider_fee_bearer,is_draft,status,closed_at,payee_id,payee_name,created_by,archived_at,course_id,programme:academic_programmes(name,department:departments(name,academic_unit:academic_units(name),school:schools(short_name,name))),cohort:academic_cohorts(name),course:courses(code,title,lecturer_name)';
 const paymentDate = (value) => (value ? new Date(value).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' }) : 'Date unavailable');
 
 function LecturerOverview({ profile, courses, items, itemStats, itemStatsLoading, itemStatsError, onNavigate }) {
@@ -273,10 +279,99 @@ function LecturerOverview({ profile, courses, items, itemStats, itemStatsLoading
             <button type="button" onClick={() => onNavigate('Items')}><CreditCard size={19} aria-hidden="true" /><span>Publish an item</span></button>
             <button type="button" onClick={() => onNavigate('Verify / Scan')}><CheckCircle2 size={19} aria-hidden="true" /><span>Verify a receipt</span></button>
             <button type="button" onClick={() => onNavigate('Course reps')}><GraduationCap size={19} aria-hidden="true" /><span>Manage course reps</span></button>
+            <button type="button" onClick={() => onNavigate('Courses')}><BookOpen size={19} aria-hidden="true" /><span>View enrolled students</span></button>
             <button type="button" onClick={() => onNavigate('Support')}><MessageSquare size={19} aria-hidden="true" /><span>Get support</span></button>
           </div>
         </section>
       </div>
+    </div>
+  );
+}
+
+function LecturerCourseEnrollmentRoster({ courses }) {
+  const { profile } = useAuth();
+  const [students, setStudents] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const load = useCallback(async () => {
+    setError('');
+    if (!courses.length) {
+      setStudents([]);
+      return;
+    }
+    setLoading(true);
+    try {
+      const roster = await fetchAllPages(() => sb.rpc('lecturer_course_enrollment_roster', { p_course_id: null }));
+      setStudents(roster);
+    } catch (loadError) {
+      setStudents(null);
+      setError(`Could not load enrolled students: ${loadError.message}`);
+    } finally {
+      setLoading(false);
+    }
+  }, [courses]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  useEffect(() => {
+    if (!courses.length) return undefined;
+    const courseIds = new Set(courses.map((course) => course.id));
+    const channel = sb
+      .channel(`lecturer-enrollment-roster:${profile.id}`)
+      .on('postgres_changes', {
+        event: 'INSERT',
+        schema: 'public',
+        table: 'enrollments',
+      }, (payload) => {
+        if (courseIds.has(payload.new?.course_id)) void load();
+      })
+      .subscribe();
+    return () => { sb.removeChannel(channel); };
+  }, [courses, load, profile.id]);
+
+  const rosterByCourse = new Map(courses.map((course) => [course.id, []]));
+  for (const student of students || []) {
+    rosterByCourse.get(student.course_id)?.push(student);
+  }
+
+  return (
+    <div className="lecturer-roster-panel" aria-busy={loading}>
+      <div className="student-card-heading">
+        <div><span className="student-eyebrow">LIVE COURSE ENROLMENTS</span><h2>Students who joined your courses</h2></div>
+        <button type="button" className="student-text-action" onClick={() => { void load(); }} disabled={loading}>
+          {loading ? 'Refreshing…' : 'Refresh list'} <ArrowRight size={15} aria-hidden="true" />
+        </button>
+      </div>
+      <p className="lecturer-roster-note">Loaded from your existing course enrolments. This view does not create or duplicate student records.</p>
+      {error && <p className="error" role="alert">{error}</p>}
+      {!courses.length ? <Empty>Add a course to see its enrolments.</Empty>
+        : students === null ? !error && <p role="status">Loading enrolled students…</p>
+          : students.length === 0 ? <Empty>No students have joined your courses yet.</Empty>
+            : (
+              <ul className="lecturer-course-rosters">
+                {courses.map((course) => {
+                  const courseStudents = rosterByCourse.get(course.id) || [];
+                  return (
+                    <li key={course.id}>
+                      <div className="lecturer-course-roster-heading">
+                        <div><b>{course.code} · {course.title}</b><small>{course.programme?.name || 'Programme'} · {course.cohort?.name || 'Cohort'}</small></div>
+                        <span>{courseStudents.length} {courseStudents.length === 1 ? 'student' : 'students'}</span>
+                      </div>
+                      {courseStudents.length ? (
+                        <ul className="lecturer-course-roster-students">
+                          {courseStudents.map((student) => (
+                            <li key={student.student_id}>
+                              <b>{student.student_name}</b>
+                              <small>{student.matric_number || 'Matric number unavailable'} · Joined {paymentDate(student.enrolled_at)}</small>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : <p className="lecturer-roster-empty">No students have joined this course yet.</p>}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
     </div>
   );
 }
@@ -290,9 +385,12 @@ export function Student() {
   const [repCourses, setRepCourses] = useState([]);
   const [paid, setPaid] = useState(null);
   const [paying, setPaying] = useState(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const cancellationItemId = searchParams.get('pay_item');
+  const cancellationRef = searchParams.get('ref');
   const [dashboardError, setDashboardError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
-  const [institution, setInstitution] = useState({ school: null, department: null });
+  const [institution, setInstitution] = useState({ school: null, department: null, cohort: null });
   const [institutionError, setInstitutionError] = useState('');
   const [deleteItemTarget, setDeleteItemTarget] = useState(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -326,24 +424,50 @@ export function Student() {
     return () => { sb.removeChannel(channel); };
   }, [profile.id, load]);
   useEffect(() => {
+    if (!cancellationItemId || toPay === null) return;
+    let active = true;
+    const restorePaymentChoice = async () => {
+      if (cancellationRef) {
+        try {
+          await fn('pay-status', { ref: cancellationRef });
+        } catch (statusError) {
+          console.error('Could not clear a cancelled payment attempt:', statusError);
+        }
+      }
+      if (!active) return;
+      const item = toPay.find((row) => row.id === cancellationItemId);
+      if (item) {
+        setTab('Items');
+        setPaying(item);
+      }
+      setSearchParams({}, { replace: true });
+    };
+    void restorePaymentChoice();
+    return () => { active = false; };
+  }, [cancellationItemId, cancellationRef, setSearchParams, toPay]);
+  useEffect(() => {
     let active = true;
     if (!profile.school_id) {
-      setInstitution({ school: null, department: null });
+      setInstitution({ school: null, department: null, cohort: null });
       setInstitutionError('');
       return () => { active = false; };
     }
     const loadAcademicLabels = async () => {
       try {
-        const [schoolResult, departmentResult] = await Promise.all([
+        const [schoolResult, departmentResult, cohortResult] = await Promise.all([
           sb.from('schools').select('name,short_name').eq('id', profile.school_id).maybeSingle(),
           profile.department_id
             ? sb.from('departments').select('name').eq('id', profile.department_id).maybeSingle()
             : Promise.resolve({ data: null, error: null }),
+          profile.cohort_id
+            ? sb.from('academic_cohorts').select('name').eq('id', profile.cohort_id).maybeSingle()
+            : Promise.resolve({ data: null, error: null }),
         ]);
         if (schoolResult.error) throw schoolResult.error;
         if (departmentResult.error) throw departmentResult.error;
+        if (cohortResult.error) throw cohortResult.error;
         if (active) {
-          setInstitution({ school: schoolResult.data, department: departmentResult.data });
+          setInstitution({ school: schoolResult.data, department: departmentResult.data, cohort: cohortResult.data });
           setInstitutionError('');
         }
       } catch (loadError) {
@@ -352,7 +476,7 @@ export function Student() {
     };
     loadAcademicLabels();
     return () => { active = false; };
-  }, [profile.department_id, profile.school_id]);
+  }, [profile.cohort_id, profile.department_id, profile.school_id]);
 
   const paidRows = paid || [];
   const openItems = toPay || [];
@@ -362,6 +486,11 @@ export function Student() {
   const paidKobo = paidRows.reduce((sum, payment) => sum + Number(payment.total_kobo || 0), 0);
   const displayName = profileDisplayName(profile);
   const firstName = displayName.split(/\s+/)[0];
+  const cohortLevelMatch = institution.cohort?.name?.match(/\b(HND|ND)\s*[-–]?\s*(II|I|1|2)\b/i);
+  const cohortLevelYear = cohortLevelMatch?.[2]?.toUpperCase();
+  const level = cohortLevelMatch
+    ? `${cohortLevelMatch[1].toUpperCase()} ${cohortLevelYear === 'I' ? '1' : cohortLevelYear === 'II' ? '2' : cohortLevelYear}`
+    : profile.level || 'Not set';
   const navItems = [
     { label: 'Dashboard', icon: LayoutDashboard },
     { label: 'Items', icon: CreditCard },
@@ -408,6 +537,7 @@ export function Student() {
             </div>
           </div>
           <div className="student-topbar-right">
+            <AmbientAudioDashboardStatus />
             <AlertsBell />
             {hasMultipleRoles(profile) && <Link className="student-role-switch-link" to="/role-select">Switch role</Link>}
             <div className="student-topbar-profile">
@@ -481,7 +611,7 @@ export function Student() {
                   <p>{institution.department?.name || 'Add your academic details to complete your profile.'}</p>
                   <div className="student-identifiers">
                     <span>Matric / application number<b>{profile.matric_number || 'Not added'}</b></span>
-                    <span>Level<b>{profile.level || 'Not set'}</b></span>
+                    <span>Level<b>{level}</b></span>
                   </div>
                   <button type="button" className="student-text-action" onClick={() => navigation.navigate('Account')}>Manage account <ArrowRight size={15} aria-hidden="true" /></button>
                 </section>
@@ -616,6 +746,9 @@ function LecturerAccount() {
       {hasMultipleRoles(profile) && <Link className="btn btn-ghost" to="/role-select">Switch role</Link>}
       <DisplayNameEditor />
       <NotificationSettings />
+      <AmbientAudioPreference />
+      <SoundEffectsPreference />
+      <PasskeyManagement />
       <section className="panel lecturer-academic-card" aria-labelledby="lecturer-academic-profile-title">
         <header className="lecturer-account-card-heading">
           <span className="lecturer-account-card-icon"><GraduationCap size={22} aria-hidden="true" /></span>
@@ -782,6 +915,7 @@ function CourseTargetEditor({ course, programmes, onChanged }) {
 
 export function Lecturer() {
   const { profile } = useAuth();
+  const { playPayment } = useSoundEffects();
   const [tab, setTab] = useState(() => sessionStorage.getItem(`swint:${profile.id}:lecturer-tab`) || 'Dashboard');
   const navigation = usePortalNavigation(tab, setTab, `swint:${profile.id}:lecturer-tab`);
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -901,11 +1035,14 @@ export function Lecturer() {
     if (!profile.approved) return undefined;
     const channel = sb
       .channel(`lecturer-live:${profile.id}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'payments', filter: `payee_id=eq.${profile.id}` }, () => load())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'payments', filter: `payee_id=eq.${profile.id}` }, (payload) => {
+        if (isPaidPaymentTransition(payload)) playPayment();
+        void load();
+      })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'items', filter: `created_by=eq.${profile.id}` }, () => load())
       .subscribe();
     return () => { sb.removeChannel(channel); };
-  }, [profile.approved, profile.id, load]);
+  }, [profile.approved, profile.id, load, playPayment]);
   useEffect(() => {
     if (!profile.approved) return undefined;
     let active = true;
@@ -1136,6 +1273,7 @@ export function Lecturer() {
             <div className="student-campus-context"><Building2 size={18} aria-hidden="true" /><span><b>{institution.school?.short_name || institution.school?.name || 'Your institution'}</b><small>{institution.department?.name || 'Lecturer account'}</small></span></div>
           </div>
           <div className="lecturer-topbar-right">
+            <AmbientAudioDashboardStatus />
             <AlertsBell />
             {hasMultipleRoles(profile) && <Link className="student-role-switch-link" to="/role-select">Switch role</Link>}
             <div className="lecturer-topbar-profile">
@@ -1195,6 +1333,7 @@ export function Lecturer() {
                 {programmes?.length > 0 && <CourseTargetEditor key={`${c.id}-${c.programme_id}-${c.cohort_id}`} course={c} programmes={programmes} onChanged={load} />}
               </li>
             ))}</ul>)}
+          <LecturerCourseEnrollmentRoster courses={courses} />
         </>) : tab === 'Course reps' ? (
         courses.length === 0 ? <Empty>Add a course first, then appoint its course rep here.</Empty> : (
           <>

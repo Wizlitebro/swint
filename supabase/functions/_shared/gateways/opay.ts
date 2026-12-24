@@ -1,15 +1,19 @@
 import { hmac } from 'npm:@noble/hashes@1.8.0/hmac';
 import { sha3_512 } from 'npm:@noble/hashes@1.8.0/sha3';
-import { env, hmacHex, HttpError, safeEqual } from '../util.ts';
+import { env, fetchWithTimeout, hmacHex, HttpError, safeEqual } from '../util.ts';
 
 export const supportsSubaccounts = false;
 
 function config() {
-  const missing = ['OPAY_MERCHANT_ID', 'OPAY_PUBLIC_KEY', 'OPAY_SECRET_KEY']
+  const missing = ['OPAY_MERCHANT_ID', 'OPAY_PUBLIC_KEY', 'OPAY_SECRET_KEY', 'OPAY_BASE_URL']
     .filter((name) => !env(name).trim());
   if (missing.length) throw new HttpError(503, `OPay is not configured. Add ${missing.join(', ')} to Supabase Edge Function secrets.`);
+  const baseUrl = env('OPAY_BASE_URL').trim().replace(/\/+$/, '');
+  if (!['https://testapi.opaycheckout.com', 'https://liveapi.opaycheckout.com'].includes(baseUrl)) {
+    throw new HttpError(503, 'OPAY_BASE_URL must be the official OPay sandbox or production endpoint.');
+  }
   return {
-    baseUrl: (env('OPAY_BASE_URL') || 'https://testapi.opaycheckout.com').replace(/\/+$/, ''),
+    baseUrl,
     merchantId: env('OPAY_MERCHANT_ID').trim(),
     publicKey: env('OPAY_PUBLIC_KEY').trim(),
     secretKey: env('OPAY_SECRET_KEY').trim(),
@@ -47,11 +51,11 @@ export async function verifyTransaction(reference: string) {
   const signature = await hmacHex(settings.secretKey, body);
   let response: Response;
   try {
-    response = await fetch(`${settings.baseUrl}/api/v1/international/cashier/status`, {
+    response = await fetchWithTimeout(`${settings.baseUrl}/api/v1/international/cashier/status`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${signature}`, MerchantId: settings.merchantId, 'Content-Type': 'application/json' },
       body,
-    });
+    }, 8000);
   } catch {
     throw new HttpError(502, 'OPay could not be reached to confirm this payment. Try again.');
   }

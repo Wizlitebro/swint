@@ -4,6 +4,7 @@ import { ArrowUp, Check, ChevronDown, Copy, SquarePen } from 'lucide-react';
 import { sb } from '../supabase';
 import { useAuth } from '../auth.jsx';
 import PlatformGuide from './PlatformGuide.jsx';
+import { useConfirmDialog } from './ConfirmDialog.jsx';
 
 const KIND_LABEL = {
   feedback: 'Feedback',
@@ -55,6 +56,7 @@ export default function SupportInbox({ adminMode = false, onNavigate }) {
   const composerRef = useRef(null);
   const [chatReplyTo, setChatReplyTo] = useState({});
   const [chatSwipeStart, setChatSwipeStart] = useState(null);
+  const { confirm, dialog: confirmationDialog } = useConfirmDialog();
 
   useEffect(() => {
     if (composerRef.current) resizeComposer(composerRef.current);
@@ -225,7 +227,14 @@ export default function SupportInbox({ adminMode = false, onNavigate }) {
       return;
     }
     const schoolName = schools.find((school) => school.id === schoolId)?.name || 'the selected institution';
-    if (!window.confirm(`Change ${ticket.sender?.display_name || ticket.sender?.full_name || 'this user'}'s institution to ${schoolName} and resolve this complaint?`)) return;
+    const confirmed = await confirm({
+      title: "Change this user's institution?",
+      message: `Change ${ticket.sender?.display_name || ticket.sender?.full_name || 'this user'}'s institution to ${schoolName} and resolve this complaint?`,
+      confirmLabel: 'Change institution',
+      cancelLabel: 'Cancel',
+      tone: 'primary',
+    });
+    if (!confirmed) return;
     setErr('');
     setMsg('');
     setBusy(true);
@@ -248,7 +257,14 @@ export default function SupportInbox({ adminMode = false, onNavigate }) {
   };
 
   const deleteTicket = async (ticket) => {
-    if (!window.confirm(`Permanently delete "${ticket.subject}" from the support inbox?`)) return;
+    const confirmed = await confirm({
+      title: 'Delete this support request?',
+      message: `Permanently delete "${ticket.subject}" from the support inbox?`,
+      confirmLabel: 'Delete request',
+      cancelLabel: 'Keep request',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
     setErr('');
     setMsg('');
     setBusy(true);
@@ -552,6 +568,7 @@ export default function SupportInbox({ adminMode = false, onNavigate }) {
           )}
         </>
       )}
+      {confirmationDialog}
     </section>
   );
 }

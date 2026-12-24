@@ -15,8 +15,10 @@ import LocationSharingMenuItem from '../components/LocationSharingMenuItem.jsx';
 import SupportAgentButton from '../components/SupportAgentButton.jsx';
 import NairaIcon from '../components/NairaIcon.jsx';
 import PortalAccountFooter from '../components/PortalAccountFooter.jsx';
+import { AmbientAudioDashboardStatus } from '../components/AmbientAudioControls.jsx';
 import PortalAccountDetails from '../components/PortalAccountDetails.jsx';
 import GeneralCourseRepInvites from '../components/GeneralCourseRepInvites';
+import { PortalNavigationLoader, usePortalNavigation } from '../components/PortalNavigation.jsx';
 
 const TABS = [
   { label: 'Overview', icon: LayoutDashboard },
@@ -39,14 +41,11 @@ function Metric({ label, value, note, icon: Icon }) {
 export default function InstitutionAdmin() {
   const { profile, user } = useAuth();
   const [tab, setTab] = useState(() => sessionStorage.getItem(`swint:${profile?.id || 'institution-admin'}:institution-tab`) || 'Overview');
+  const navigation = usePortalNavigation(tab, setTab, `swint:${profile?.id || 'institution-admin'}:institution-tab`);
   const [overview, setOverview] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  useEffect(() => {
-    sessionStorage.setItem(`swint:${profile?.id || 'institution-admin'}:institution-tab`, tab);
-  }, [tab, profile?.id]);
-
   useEffect(() => {
     let active = true;
     setLoading(true);
@@ -114,7 +113,7 @@ export default function InstitutionAdmin() {
         <p className="institution-admin-sidebar-label">WORKSPACE</p>
         <nav className="institution-admin-nav">
           {TABS.map(({ label, icon: Icon }) => (
-            <button type="button" key={label} className={`institution-admin-nav-link${tab === label ? ' is-active' : ''}`} aria-current={tab === label ? 'page' : undefined} onClick={() => { setTab(label); setSidebarOpen(false); }}>
+            <button type="button" key={label} className={`institution-admin-nav-link${tab === label ? ' is-active' : ''}`} aria-current={tab === label ? 'page' : undefined} onClick={() => { navigation.navigate(label); setSidebarOpen(false); }}>
               <Icon size={17} aria-hidden="true" /><span>{label}</span>
             </button>
           ))}
@@ -128,7 +127,7 @@ export default function InstitutionAdmin() {
         )}
         <PortalAccountFooter
           myAccountActive={tab === 'My Account'}
-          onMyAccount={() => { setTab('My Account'); setSidebarOpen(false); }}
+          onMyAccount={() => { navigation.navigate('My Account'); setSidebarOpen(false); }}
           onLogout={() => signOut(auth)}
         />
       </aside>
@@ -139,12 +138,14 @@ export default function InstitutionAdmin() {
           </button>
           <div><strong>{title}</strong></div>
           <div className="institution-admin-topbar-actions">
+            <AmbientAudioDashboardStatus />
             <AlertsBell />
             <span className="institution-admin-role"><Building2 size={14} aria-hidden="true" /> Institution administrator</span>
             <span className="institution-admin-user">{profileDisplayName(profile)}</span>
           </div>
         </header>
         <main className="institution-admin-main" aria-busy={loading}>
+          <PortalNavigationLoader active={navigation.loading} label={`Loading ${tab.toLowerCase()}…`} />
           <div className="institution-admin-heading">
             <div><span className="institution-admin-eyebrow">{overview?.school?.short_name || 'INSTITUTION'}</span><h1>{tab}</h1></div>
             {tab === 'Overview' && <p>Institution activity and academic administration at a glance.</p>}
@@ -187,11 +188,11 @@ export default function InstitutionAdmin() {
           ) : tab === 'General Course Reps' ? (
             <GeneralCourseRepInvites fixedSchoolId={profile?.school_id || ''} />
           ) : (
-            <SupportInbox adminMode onNavigate={setTab} />
+            <SupportInbox adminMode onNavigate={navigation.navigate} />
           )}
         </main>
       </div>
-      <SupportAgentButton onClick={() => setTab('Support Inbox')} />
+      <SupportAgentButton onClick={() => navigation.navigate('Support Inbox')} />
     </div>
   );
 }

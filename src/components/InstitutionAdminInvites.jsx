@@ -105,6 +105,7 @@ export default function InstitutionAdminInvites() {
               <label className="field">
                 <span>Invitee email</span>
                 <input className="input" type="email" autoComplete="email" maxLength={254} value={email} onChange={(event) => setEmail(event.target.value)} placeholder="name@example.com" required />
+                <small className="note">For an existing Swint account, use the email already registered. Accepting the invite adds Institution Admin access without creating a duplicate account.</small>
               </label>
               <button className="btn btn-primary" type="submit" disabled={busy || !schoolId || !email.trim()}>
                 {busy ? 'Preparing email draft...' : 'Prepare invitation email'}
@@ -119,7 +120,7 @@ export default function InstitutionAdminInvites() {
           <ol className="admin-invite-steps">
             <li><span>01</span><div><b>Choose a school</b><p>Each account is linked to one institution.</p></div></li>
             <li><span>02</span><div><b>Prepare the email</b><p>Review and send the invitation from your email app.</p></div></li>
-            <li><span>03</span><div><b>Activate access</b><p>The invitee verifies their email before opening their workspace.</p></div></li>
+            <li><span>03</span><div><b>Activate access</b><p>The invitee verifies their email before opening their workspace. Existing users keep their other roles.</p></div></li>
           </ol>
           <p className="admin-invite-expiry">Invitations are single-use and expire after seven days.</p>
         </aside>
@@ -128,14 +129,15 @@ export default function InstitutionAdminInvites() {
         <div className="institution-admin-roster-heading">
           <div><p className="admin-overline">CURRENT ADMINISTRATORS</p><h3 id="institution-admin-roster-title">Institution administrators</h3></div>
         </div>
-        {rosterLoading ? <p role="status">Loading institution administrators...</p> : admins.length === 0 ? <p className="empty">No institution administrators have joined yet.</p> : (
+        {rosterLoading ? <p role="status">Loading institution administrators...</p> : admins.length === 0 ? <p className="empty">No Institution Admin roles are assigned yet. Invite an existing account above using its registered email, or invite a new user.</p> : (
           <div className="tablewrap institution-admin-roster-table">
             <table>
-              <thead><tr><th>Name</th><th>Email</th><th>Institution</th><th>Joined</th><th>Last login</th></tr></thead>
+              <thead><tr><th>Name</th><th>Email</th><th>Roles</th><th>Institution</th><th>Joined</th><th>Last login</th></tr></thead>
               <tbody>{admins.map((admin) => (
                 <tr key={admin.id}>
                   <td><b>{admin.full_name}</b></td>
                   <td>{admin.email}</td>
+                  <td>{[...new Set([admin.primary_role, admin.role, ...(Array.isArray(admin.available_roles) ? admin.available_roles : [])].filter(Boolean))].map((role) => role.replaceAll('_', ' ')).join(' · ')}</td>
                   <td>{admin.school?.name || 'Institution unavailable'}{admin.school?.short_name ? ` (${admin.school.short_name})` : ''}</td>
                   <td>{admin.created_at ? new Date(admin.created_at).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' }) : 'Unavailable'}</td>
                   <td>{admin.firebase_last_login_at ? new Date(admin.firebase_last_login_at).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' }) : 'Unavailable'}</td>

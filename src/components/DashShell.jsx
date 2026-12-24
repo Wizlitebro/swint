@@ -11,7 +11,7 @@ export default function DashShell({ title, sub, children, headerNavigation, noti
   const { profile } = useAuth();
   const isStudentOrLecturer = profile.role === 'student' || profile.role === 'lecturer';
   return (
-    <div className="dashboard-page dashboard-page--white">
+    <div className="dashboard-page dashboard-page--white dashboard-shell">
       <header className={`wrap nav${headerNavigation ? ' nav-with-header-nav' : ''}`}>
         <Logo />
         <nav className="account-nav" aria-label="Account navigation">

@@ -28,3 +28,18 @@ verify_jwt = false
 verify_jwt = false
 [functions.admin-delete-account]
 verify_jwt = false
+
+[functions.site-manifest]
+verify_jwt = false
+
+[functions.webauthn]
+verify_jwt = false
+
+[functions.send-payment-reminders]
+verify_jwt = false
+
+[functions.cleanup-incomplete-signups]
+verify_jwt = false
+
+[functions.ambient-loop]
+verify_jwt = false

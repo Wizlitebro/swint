@@ -1,5 +1,8 @@
 import { Link } from 'react-router-dom';
+import { useSiteSettings, versionedAssetUrl } from '../siteSettings.jsx';
+
 export default function Logo({ light, animated = false, scrolled = false }) {
+  const { settings, faviconRevision } = useSiteSettings();
   return (
     <Link
       to="/"
@@ -13,7 +16,7 @@ export default function Logo({ light, animated = false, scrolled = false }) {
             <span className="logo-tail"><span>w</span><span>i</span><span>n</span><span>t</span></span>
             <span className="logo-apostrophe">'</span>
           </span>
-          <img className="logo-favicon" src="/swint-sphere-512.png" alt="" aria-hidden="true" />
+          <img className="logo-favicon" src={versionedAssetUrl(settings.faviconIcons.pwa192, faviconRevision)} alt="" aria-hidden="true" />
         </>
       ) : (
         <>Swint<span>'</span></>

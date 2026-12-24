@@ -1,8 +1,10 @@
 import { db, env, handler, HttpError, json, requireUser } from '../_shared/util.ts';
 import { getGateway } from '../_shared/gateways/registry.ts';
 import { settle } from '../_shared/providers.ts';
+import { estimateProviderFeeKobo } from '../../../shared/payment-fees.ts';
 
 Deno.serve(handler(async (req) => {
+  const requestStartedAt = performance.now();
   const me = await requireUser(req);
   const { item_id, provider } = await req.json();
   const activeRole = me.active_role || me.role;
@@ -14,9 +16,25 @@ Deno.serve(handler(async (req) => {
   }
   if (!['paystack', 'opay', 'flutterwave'].includes(provider)) throw new HttpError(400, 'Choose a payment method.');
 
-  const { data: methods, error: settingsError } = await db.from('platform_settings')
-    .select('value').eq('key', 'payments').maybeSingle();
-  if (settingsError) throw settingsError;
+  const preflightStartedAt = performance.now();
+  const [methodsResult, itemResult, feeResult] = await Promise.all([
+    db.from('platform_settings').select('value').eq('key', 'payments').maybeSingle(),
+    db.from('items').select('*').eq('id', item_id).maybeSingle(),
+    db.from('platform_settings').select('value').eq('key', 'fee').maybeSingle(),
+  ]);
+  if (methodsResult.error) {
+    console.error('Could not load payment settings:', methodsResult.error.message);
+    throw new HttpError(500, 'Could not load payment settings. Try again.');
+  }
+  if (itemResult.error) {
+    console.error('Could not load this payment item:', itemResult.error.message);
+    throw new HttpError(500, 'Could not load this payment item. Try again.');
+  }
+  if (feeResult.error || !feeResult.data) {
+    console.error('Could not load payment fee settings:', feeResult.error?.message ?? 'No fee configuration found.');
+    throw new HttpError(500, 'Could not load payment fee settings. Try again.');
+  }
+  const methods = methodsResult.data;
   const enabled = provider === 'paystack'
     ? methods?.value?.paystack_enabled !== false
     : methods?.value?.[`${provider}_enabled`] === true;
@@ -33,7 +51,7 @@ Deno.serve(handler(async (req) => {
   }
   const appUrl = configuredUrl.origin;
 
-  const { data: item } = await db.from('items').select('*').eq('id', item_id).maybeSingle();
+  const item = itemResult.data;
   if (!item || item.school_id !== me.school_id) throw new HttpError(404, 'We could not find this item.');
   if (item.is_draft) throw new HttpError(409, 'This item is still a draft and cannot accept payments.');
   if (item.archived_at) throw new HttpError(409, 'This item has been archived.');
@@ -65,56 +83,52 @@ Deno.serve(handler(async (req) => {
     throw new HttpError(400, 'You cannot pay for your own item.');
   }
 
-  // Check existing payments for this item + student
-  const { data: existing } = await db.from('payments')
-    .select('*')
-    .eq('item_id', item.id)
-    .eq('payer_id', me.id)
-    .in('status', ['success', 'initiated', 'pending'])
-    .order('created_at', { ascending: false });
+  const fee = feeResult.data.value;
+  const ledgerReadStartedAt = performance.now();
+  const [existingResult, payoutResult] = await Promise.all([
+    db.from('payments')
+      .select('*')
+      .eq('item_id', item.id)
+      .eq('payer_id', me.id)
+      .in('status', ['success', 'initiated', 'pending'])
+      .order('created_at', { ascending: false }),
+    db.from('creator_payment_accounts')
+      .select('subaccount_id,mode,is_verified,is_active')
+      .eq('creator_id', item.payee_id)
+      .eq('gateway', provider)
+      .maybeSingle(),
+  ]);
+  if (existingResult.error) {
+    console.error('Could not check existing payments:', existingResult.error.message);
+    throw new HttpError(500, 'Could not check your existing payments. Try again.');
+  }
+  if (payoutResult.error) {
+    console.error('Could not load collector payment account:', payoutResult.error.message);
+    throw new HttpError(500, "Could not load the collector's payment account. Try again.");
+  }
+  const existing = existingResult.data;
+  const payout = payoutResult.data;
+  const ledgerReadMs = Math.round(performance.now() - ledgerReadStartedAt);
 
   if (existing?.some((p) => p.status === 'success')) {
     throw new HttpError(409, 'You have already paid for this item.');
   }
 
-  // Settle any open attempts first; mark non-successful open attempts as failed so we issue a fresh link
+  // Reuse an unresolved checkout rather than creating a second charge attempt.
   for (const open of existing ?? []) {
     const settledStatus = await settle(open);
     if (settledStatus === 'success') {
       throw new HttpError(409, 'You have already paid for this item.');
     }
-    const { error: closeError } = await db.from('payments')
-      .update({ status: 'failed' })
-      .eq('id', open.id)
-      .in('status', ['initiated', 'pending']);
-    if (closeError) throw closeError;
-  }
-
-  const { data: setting } = await db.from('platform_settings').select('value').eq('key', 'fee').single();
-  const fee = setting!.value;
-  let feeKobo = 0;
-  if (fee.enabled) {
-    if (fee.mode === 'flat') {
-      const { count: successfulSales } = await db
-        .from('payments')
-        .select('id', { count: 'exact', head: true })
-        .eq('payee_id', item.payee_id)
-        .eq('status', 'success');
-      if ((successfulSales || 0) >= (fee.free_successful_sales || 100)) {
-        feeKobo = Math.max(0, Number(fee.flat_fee_kobo || 5000));
+    if (settledStatus !== 'failed') {
+      if (open.provider !== provider) {
+        throw new HttpError(409, 'An earlier payment is still being confirmed. Continue with the same payment method or wait for its status to be resolved.');
       }
-    } else {
-      feeKobo = Math.round((item.amount_kobo * (fee.percent_bps || 10)) / 10000);
+      if (open.checkout_url) return json({ url: open.checkout_url, reused: true });
+      throw new HttpError(409, 'Your earlier payment is still being confirmed. Wait a moment and check its status before trying again.');
     }
   }
-  const total = item.amount_kobo + (fee.bearer === 'payee' ? 0 : feeKobo);
 
-  const { data: payout, error: payoutError } = await db.from('creator_payment_accounts')
-    .select('subaccount_id,mode,is_verified,is_active')
-    .eq('creator_id', item.payee_id)
-    .eq('gateway', provider)
-    .maybeSingle();
-  if (payoutError) throw payoutError;
   if (!payout?.is_active || !payout.is_verified) {
     throw new HttpError(409, `The collector has not configured an active ${provider} payment option.`);
   }
@@ -128,6 +142,34 @@ Deno.serve(handler(async (req) => {
 
   const id = crypto.randomUUID();
   const ref = 'swt_' + id.replaceAll('-', '');
+  let feeKobo = 0;
+  if (fee.enabled && fee.mode === 'flat') {
+    const { data, error } = await db.rpc('reserve_payment_fee', {
+      p_payment_id: id,
+      p_payee_id: item.payee_id,
+    });
+    if (error) {
+      console.error('Could not reserve payment fee:', error.message);
+      throw new HttpError(500, 'Could not reserve the payment fee. Try again.');
+    }
+    feeKobo = Number(data ?? 0);
+  } else if (fee.enabled) {
+    feeKobo = Math.round((item.amount_kobo * (fee.percent_bps || 10)) / 10000);
+  }
+  const platformFeeBearer = item.platform_fee_bearer || fee.bearer || 'payee';
+  const providerFeeBearer = item.provider_fee_bearer || 'payee';
+  const gatewayFeeEstimateKobo = providerFeeBearer === 'payer' && fee.provider_fee_estimates_enabled === true
+    ? estimateProviderFeeKobo(
+      item.amount_kobo + (platformFeeBearer === 'payer' ? feeKobo : 0),
+      fee.provider_fee_estimate,
+    )
+    : 0;
+  const configuredGatewayFeeKobo = gatewayFeeEstimateKobo ?? 0;
+  const total = item.amount_kobo
+    + (platformFeeBearer === 'payer' ? feeKobo : 0)
+    + configuredGatewayFeeKobo;
+
+  const insertStartedAt = performance.now();
   const { error } = await db.from('payments').insert({
     id,
     item_id: item.id,
@@ -137,6 +179,7 @@ Deno.serve(handler(async (req) => {
     course_id: item.course_id,
     amount_kobo: item.amount_kobo,
     fee_kobo: feeKobo,
+    estimated_gateway_fee_kobo: gatewayFeeEstimateKobo,
     total_kobo: total,
     provider,
     provider_ref: ref,
@@ -146,14 +189,20 @@ Deno.serve(handler(async (req) => {
     settlement: provider === 'opay' ? 'held' : 'split',
   });
   if (error) {
+    const { error: releaseError } = await db.rpc('release_payment_fee', { p_payment_id: id });
+    if (releaseError) {
+      console.error('Could not release payment fee reservation:', releaseError.message);
+    }
     if (error.code === '23505') {
       throw new HttpError(409, 'A payment for this item is already in progress. Wait a moment and try again.');
     }
     throw error;
   }
+  const paymentInsertMs = Math.round(performance.now() - insertStartedAt);
 
   const returnUrl = `${appUrl}/pay/return?ref=${ref}`;
   let url: string;
+  const providerStartedAt = performance.now();
   try {
     if (provider === 'paystack') {
       url = await getGateway('paystack').initialize({
@@ -193,7 +242,7 @@ Deno.serve(handler(async (req) => {
           reference: ref,
           amount: { total, currency: 'NGN' },
           returnUrl,
-          cancelUrl: `${appUrl}/student`,
+          cancelUrl: `${appUrl}/student?pay_item=${encodeURIComponent(item.id)}&ref=${encodeURIComponent(ref)}&cancelled=1`,
           callbackUrl: `${env('SUPABASE_URL')}/functions/v1/opay-webhook`,
           userClientIP: (req.headers.get('x-forwarded-for') ?? '').split(',')[0].trim() || '127.0.0.1',
           expireAt: 30,
@@ -205,13 +254,28 @@ Deno.serve(handler(async (req) => {
     }
   } catch (e) {
     await db.from('payments').update({ status: 'failed' }).eq('id', id);
+    const { error: releaseError } = await db.rpc('release_payment_fee', { p_payment_id: id });
+    if (releaseError) {
+      console.error('Could not release payment fee reservation:', releaseError.message);
+    }
     throw e;
   }
 
+  const providerInitMs = Math.round(performance.now() - providerStartedAt);
+  const persistStartedAt = performance.now();
   const { error: checkoutError } = await db.from('payments').update({ checkout_url: url, status: 'pending' }).eq('id', id);
   if (checkoutError) {
     console.error(`Could not save ${provider} checkout URL:`, checkoutError.message);
     throw new HttpError(502, `${provider === 'opay' ? 'OPay' : provider === 'flutterwave' ? 'Flutterwave' : 'Paystack'} created a checkout, but Swint could not save it. Contact support before trying again.`);
   }
+  console.info('Payment checkout latency:', {
+    provider,
+    preflightMs: Math.round(ledgerReadStartedAt - preflightStartedAt),
+    ledgerReadMs,
+    paymentInsertMs,
+    providerInitMs,
+    checkoutPersistMs: Math.round(performance.now() - persistStartedAt),
+    totalMs: Math.round(performance.now() - requestStartedAt),
+  });
   return json({ url });
 }));

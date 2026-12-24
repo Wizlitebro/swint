@@ -10,7 +10,7 @@ const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
 const MAX_COMPRESSED_IMAGE_BYTES = 1024 * 1024;
 const MAX_IMAGE_EDGE = 800;
 const WEBP_QUALITY = 0.7;
-const blank = { title: '', description: '', amount: '', deadline: '', course_id: '', payee: 'me' };
+const blank = { title: '', description: '', amount: '', deadline: '', course_id: '', payee: 'me', platform_fee_bearer: 'payee', provider_fee_bearer: 'payee' };
 const PROVIDER_LABELS = { opay: 'OPay', paystack: 'Paystack', flutterwave: 'Flutterwave' };
 
 function webpFileName(name) {
@@ -69,6 +69,7 @@ export default function ItemForm({ courses = [], reps = {}, courseRequired, onCr
   const formRef = useRef(null);
   const [f, setF] = useState({ ...blank, course_id: courseRequired ? courses[0]?.id || '' : '' });
   const [paymentMethods, setPaymentMethods] = useState(null);
+  const [feeSettings, setFeeSettings] = useState(null);
   const [paymentAccounts, setPaymentAccounts] = useState([]);
   const [accountsLoading, setAccountsLoading] = useState(true);
   const [selectedProviders, setSelectedProviders] = useState([]);
@@ -105,14 +106,21 @@ export default function ItemForm({ courses = [], reps = {}, courseRequired, onCr
   }, [payeeId]);
 
   useEffect(() => {
-    sb.from('platform_settings').select('value').eq('key', 'payments').maybeSingle()
-      .then(({ data, error }) => {
-        if (error || !data) {
-          setErr(`Could not load active payment methods${error ? `: ${error.message}` : '.'}`);
-          return;
-        }
-        setPaymentMethods(data.value);
-      });
+    Promise.all([
+      sb.from('platform_settings').select('value').eq('key', 'payments').maybeSingle(),
+      sb.from('platform_settings').select('value').eq('key', 'fee').maybeSingle(),
+    ]).then(([methodsResult, feeResult]) => {
+      if (methodsResult.error || !methodsResult.data) {
+        setErr(`Could not load active payment methods${methodsResult.error ? `: ${methodsResult.error.message}` : '.'}`);
+        return;
+      }
+      if (feeResult.error || !feeResult.data) {
+        setErr(`Could not load fee settings${feeResult.error ? `: ${feeResult.error.message}` : '.'}`);
+        return;
+      }
+      setPaymentMethods(methodsResult.data.value);
+      setFeeSettings(feeResult.data.value);
+    }).catch((loadError) => setErr(`Could not load payment settings: ${loadError.message}`));
   }, []);
 
   useEffect(() => {
@@ -170,6 +178,7 @@ export default function ItemForm({ courses = [], reps = {}, courseRequired, onCr
     setErr('');
     if (optimizingImages) return setErr('Wait for photo optimization to finish, then publish the item.');
     if (!paymentMethods) return setErr('Wait for the payment methods to finish loading, then try again.');
+    if (!feeSettings) return setErr('Wait for fee settings to finish loading, then try again.');
     if (accountsLoading) return setErr('Wait for the collector’s payment options to finish loading.');
     const kobo = Math.round(parseFloat(f.amount) * 100);
     if (!(kobo >= 10000)) return setErr('The price must be at least ₦100.');
@@ -193,6 +202,8 @@ export default function ItemForm({ courses = [], reps = {}, courseRequired, onCr
         title: f.title.trim(), description: f.description.trim() || null, image_urls: urls,
         amount_kobo: kobo, deadline: f.deadline ? new Date(f.deadline).toISOString() : null,
         providers: acceptedProviders,
+        platform_fee_bearer: f.platform_fee_bearer,
+        provider_fee_bearer: f.provider_fee_bearer,
         selected_gateway: acceptedProviders.includes(preferredGateway) ? preferredGateway : acceptedProviders[0] || null,
         status: mode === 'draft' ? 'closed' : 'open',
         is_draft: mode === 'draft',
@@ -231,6 +242,24 @@ export default function ItemForm({ courses = [], reps = {}, courseRequired, onCr
             <option value="me">Me</option>
             {rep && <option value="rep">Course rep: {rep.name}</option>}
           </PillSelect></label>)}
+      <section className="wide payment-options-card" aria-labelledby="item-fee-bearers-title">
+        <h3 id="item-fee-bearers-title">Who pays the fees?</h3>
+        <div className="form-grid">
+          <label className="field"><span>Swint' fee</span>
+            <PillSelect className="input" value={f.platform_fee_bearer} onChange={set('platform_fee_bearer')}>
+              <option value="payee">The collector (deducted from their payout)</option>
+              <option value="payer">The student (added to the item price)</option>
+            </PillSelect>
+          </label>
+          <label className="field"><span>Payment provider fee</span>
+            <PillSelect className="input" value={f.provider_fee_bearer} onChange={set('provider_fee_bearer')}>
+              <option value="payee">The collector (deducted from their payout)</option>
+              <option value="payer">The student (estimated and added at checkout)</option>
+            </PillSelect>
+          </label>
+        </div>
+        <small className="note">Provider fees are estimates configured by the Super Admin. The collector absorbs any difference from the actual gateway fee.</small>
+      </section>
       <label className="field wide"><span>Details (optional)</span><textarea className="input area" rows="3" placeholder="Add payment instructions or extra details" value={f.description} onChange={set('description')} /></label>
       <div className="field wide">
         <span>Photos of the item (up to 3)</span>

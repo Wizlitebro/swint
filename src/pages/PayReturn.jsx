@@ -8,7 +8,6 @@ export default function PayReturn() {
   const [searchParams] = useSearchParams();
   const ref = searchParams.get('ref');
   const transactionId = searchParams.get('transaction_id');
-  const flutterwaveStatus = searchParams.get('status');
   const [pay, setPay] = useState(null);
   const [waited, setWaited] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -18,13 +17,12 @@ export default function PayReturn() {
     if (!ref) return;
     let stop = false;
     let timer = null;
-    let inFlight = false;
 
     const readRow = async () => {
       try {
         const { data, error } = await sb
           .from('payments')
-          .select('id,status,tx_code')
+          .select('id,status,tx_code,item_id')
           .eq('provider_ref', ref)
           .maybeSingle();
         if (error) throw error;
@@ -37,49 +35,46 @@ export default function PayReturn() {
     };
 
     const syncAndRead = async () => {
-      if (stop || inFlight) return pay?.status;
-      inFlight = true;
+      if (stop) return pay?.status;
+      let result = null;
       try {
-        await fn('pay-status', { ref, transaction_id: transactionId, status_hint: flutterwaveStatus });
+        result = await fn('pay-status', { ref, transaction_id: transactionId }, { timeoutMs: 12000 });
         if (!stop) setStatusError('');
       } catch (error) {
         if (!stop) setStatusError(`Could not confirm with the payment provider: ${error.message}`);
-      } finally {
-        inFlight = false;
       }
       if (stop) return;
+      if (result && typeof result.status === 'string') {
+        setPay((current) => ({
+          ...(current || {}),
+          id: result.id || current?.id,
+          status: result.status,
+          tx_code: result.tx_code || current?.tx_code,
+        }));
+        return result.status;
+      }
       return await readRow();
     };
 
     const start = async () => {
-      if (['cancelled', 'failed', 'failure', 'error'].includes(String(flutterwaveStatus || '').toLowerCase())) {
-        try {
-          await fn('pay-status', { ref, transaction_id: transactionId, status_hint: flutterwaveStatus });
-        } catch (error) {
-          setStatusError(`The payment was cancelled, but Swint could not confirm the cancellation with the gateway: ${error.message}`);
-        }
-        const cancelledStatus = await readRow();
-        if (cancelledStatus !== 'success' && cancelledStatus !== 'failed') {
-          setPay((current) => current ? { ...current, status: 'failed' } : { id: null, status: 'failed', tx_code: null });
-        }
-        return;
-      }
       const initialStatus = await readRow();
       if (stop || ['success', 'failed'].includes(initialStatus)) return;
 
       const afterFirstSync = await syncAndRead();
       if (stop || ['success', 'failed'].includes(afterFirstSync)) return;
 
+      let databaseChecks = 0;
       const poll = async () => {
         if (stop) return;
-        setWaited((w) => w + 4);
-        const nextStatus = await syncAndRead();
+        databaseChecks += 1;
+        setWaited(databaseChecks);
+        const nextStatus = await readRow();
         if (!stop && !['success', 'failed'].includes(nextStatus)) {
-          timer = setTimeout(poll, 1500);
+          timer = setTimeout(poll, 1000);
         }
       };
 
-      timer = setTimeout(poll, 1500);
+      timer = setTimeout(poll, 1000);
     };
 
     start();
@@ -100,14 +95,13 @@ export default function PayReturn() {
     if (!ref || busy) return;
     setBusy(true);
     try {
-      await fn('pay-status', { ref, transaction_id: transactionId, status_hint: flutterwaveStatus });
-      const { data, error } = await sb
-        .from('payments')
-        .select('id,status,tx_code')
-        .eq('provider_ref', ref)
-        .maybeSingle();
-      if (error) throw error;
-      setPay(data);
+      const data = await fn('pay-status', { ref, transaction_id: transactionId }, { timeoutMs: 12000 });
+      setPay((current) => ({
+        ...(current || {}),
+        id: data.id || current?.id,
+        status: data.status,
+        tx_code: data.tx_code || current?.tx_code,
+      }));
       setStatusError('');
     } catch (error) {
       setStatusError(`Could not check the payment status: ${error.message}`);
@@ -135,14 +129,14 @@ export default function PayReturn() {
         <>
           <h1 style={{ marginTop: '2rem' }}>Payment did not go through</h1>
           <p className="sub">No money was taken or the payment link expired. You can start a fresh payment.</p>
-          <Link className="btn btn-primary" to="/student">Back to items</Link>
+          <Link className="btn btn-primary" to={pay?.item_id ? `/student?pay_item=${encodeURIComponent(pay.item_id)}&cancelled=1` : '/student'}>Back to items</Link>
         </>
       ) : (
         <>
           <h1 style={{ marginTop: '2rem' }}>Confirming with the bank</h1>
-          <p className="sub">Verifying your payment status with the gateway. Keep this page open.</p>
+          <p className="sub">Verifying your payment status with the gateway. Do not start another payment until this one is confirmed or marked failed.</p>
           {statusError && <p className="error" role="alert">{statusError}</p>}
-          {waited >= 12 && (
+          {waited >= 6 && (
             <button className="btn btn-ghost" onClick={recheck} disabled={busy}>
               {busy ? 'Checking...' : 'Check again'}
             </button>

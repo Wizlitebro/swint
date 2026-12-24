@@ -1,4 +1,4 @@
-import { env, hmacHex, HttpError, safeEqual } from '../util.ts';
+import { env, fetchWithTimeout, hmacHex, HttpError, safeEqual } from '../util.ts';
 
 const BASE_URL = 'https://api.paystack.co';
 export const supportsSubaccounts = true;
@@ -8,10 +8,12 @@ export const headers = () => ({
   'Content-Type': 'application/json',
 });
 
-async function request(path: string, init: RequestInit = {}, includeMeta = false) {
+async function request(path: string, init: RequestInit = {}, includeMeta = false, timeoutMs = 0) {
   let response: Response;
   try {
-    response = await fetch(`${BASE_URL}${path}`, { ...init, headers: { ...headers(), ...init.headers } });
+    response = timeoutMs
+      ? await fetchWithTimeout(`${BASE_URL}${path}`, { ...init, headers: { ...headers(), ...init.headers } }, timeoutMs)
+      : await fetch(`${BASE_URL}${path}`, { ...init, headers: { ...headers(), ...init.headers } });
   } catch {
     throw new HttpError(502, 'Paystack could not be reached. Try again.');
   }
@@ -65,7 +67,7 @@ export async function initialize(body: Record<string, unknown>) {
 }
 
 export async function verifyTransaction(reference: string) {
-  return await request(`/transaction/verify/${encodeURIComponent(reference)}`).catch((error) => {
+  return await request(`/transaction/verify/${encodeURIComponent(reference)}`, {}, false, 8000).catch((error) => {
     if (error instanceof HttpError && error.status === 502 && error.message.includes('Paystack:')) return null;
     throw error;
   });

@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { flushSync } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import {
   createUserWithEmailAndPassword, signInWithEmailAndPassword, signInWithPopup,
-  sendEmailVerification, sendPasswordResetEmail, updateProfile, signOut,
+  sendEmailVerification, sendPasswordResetEmail, updateProfile, signOut, signInWithCustomToken,
 } from 'firebase/auth';
-import { Eye, EyeOff, X } from 'lucide-react';
+import { Eye, EyeOff, Fingerprint, X } from 'lucide-react';
 import { auth, googleProvider } from '../firebase';
 import { friendly, useAuth } from '../auth.jsx';
 import Logo from '../components/Logo.jsx';
 import { useSiteSettings } from '../siteSettings.jsx';
+import { startAuthentication } from '@simplewebauthn/browser';
+import { requestPasskeyAction } from '../lib/passkeys.js';
+import { AmbientAudioToggle } from '../components/AmbientAudioControls.jsx';
 
 const AUTH_AVATAR_INITIALS = ['AY', 'MO', 'JS', 'EN', 'TA', 'KI', 'DE', 'MI', 'JO'];
 
@@ -62,7 +65,7 @@ function getCurrentWeekDays(currentDate) {
   });
 }
 
-export function Shell({ title, sub, caption, scene, footer, flip = false, scrollable = false, centered = false, bottomArt, showTermsLink = true, children }) {
+export function Shell({ title, sub, caption, scene, footer, flip = false, scrollable = false, centered = false, bottomArt, showTermsLink = true, showAmbientAudio = false, children }) {
   const { settings } = useSiteSettings();
   const [avatarInitials] = useState(randomAvatarInitials);
   const [calendarDate, setCalendarDate] = useState(() => new Date());
@@ -79,24 +82,26 @@ export function Shell({ title, sub, caption, scene, footer, flip = false, scroll
   const showcasePanel = (
     <aside className="auth-showcase-panel" aria-label="Swint campus preview">
       <div className="auth-showcase">
-        <img className="auth-showcase-image" src={showcaseImage} alt="Swint campus illustration." />
-        <div className="auth-avatar-cluster" aria-label="Campus team members">
-          {avatarInitials.map((initials, index) => (
-            <span className={`auth-avatar auth-avatar-${index + 1}`} key={initials}>{initials}</span>
-          ))}
-        </div>
-        <div className="auth-weekly-calendar" aria-label="Current week">
-          {calendarDays.map(({ date, dateKey, weekday, isToday }) => (
-            <time
-              key={dateKey}
-              dateTime={dateKey}
-              className={isToday ? 'is-today' : undefined}
-              aria-current={isToday ? 'date' : undefined}
-              aria-label={`${date.toLocaleDateString('en', { weekday: 'long', month: 'long', day: 'numeric' })}${isToday ? ', today' : ''}`}
-            >
-              <small>{weekday}</small><b>{date.getDate()}</b>
-            </time>
-          ))}
+        <div className="auth-showcase-scene">
+          <img className="auth-showcase-image" src={showcaseImage} alt="Swint campus illustration." />
+          <div className="auth-avatar-cluster" aria-label="Campus team members">
+            {avatarInitials.map((initials, index) => (
+              <span className={`auth-avatar auth-avatar-${index + 1}`} key={initials}>{initials}</span>
+            ))}
+          </div>
+          <div className="auth-weekly-calendar" aria-label="Current week">
+            {calendarDays.map(({ date, dateKey, weekday, isToday }) => (
+              <time
+                key={dateKey}
+                dateTime={dateKey}
+                className={isToday ? 'is-today' : undefined}
+                aria-current={isToday ? 'date' : undefined}
+                aria-label={`${date.toLocaleDateString('en', { weekday: 'long', month: 'long', day: 'numeric' })}${isToday ? ', today' : ''}`}
+              >
+                <small>{weekday}</small><b>{date.getDate()}</b>
+              </time>
+            ))}
+          </div>
         </div>
         {caption && <p className="auth-showcase-caption">{caption}</p>}
       </div>
@@ -111,6 +116,7 @@ export function Shell({ title, sub, caption, scene, footer, flip = false, scroll
     <section className="auth-form-panel">
       <header className="auth-header">
         <Link to="/" className="auth-home-link">Home</Link>
+        {showAmbientAudio && <AmbientAudioToggle className="auth-audio-control" />}
       </header>
       <div className="auth-content">
         <div className="auth-card-content">
@@ -218,6 +224,13 @@ export function Signup() {
   const { err, busy, run } = useSubmit();
   const [f, setF] = useState({ name: '', email: '', password: '' });
   const [showPassword, setShowPassword] = useState(false);
+  const [cookieNoticeOpen, setCookieNoticeOpen] = useState(() => {
+    try {
+      return localStorage.getItem('swint:cookie-consent') !== 'accepted';
+    } catch {
+      return true;
+    }
+  });
   const from = location.state?.from;
   const returnTo = from?.pathname && from.pathname.startsWith('/') && !from.pathname.startsWith('//')
     ? `${from.pathname}${from.search || ''}${from.hash || ''}`
@@ -238,7 +251,16 @@ export function Signup() {
     const { user } = await signInWithPopup(auth, googleProvider);
     nav(user.emailVerified ? returnTo || '/dashboard' : '/verify-email', { replace: true, state: location.state });
   });
+  const acceptCookies = () => {
+    try {
+      localStorage.setItem('swint:cookie-consent', 'accepted');
+    } catch (storageError) {
+      console.warn('Could not save the cookie consent choice:', storageError);
+    }
+    setCookieNoticeOpen(false);
+  };
   return (
+    <>
     <Shell
       title="Create an account"
       sub="Sign up to get started with Swint'."
@@ -246,6 +268,7 @@ export function Signup() {
       scene="pair"
       scrollable
       bottomArt="/illustrations/switch-role-bottom.png"
+      showAmbientAudio
       footer={<>Have an account? <AuthSwitchLink to="/login">Sign in</AuthSwitchLink></>}
     >
       <form onSubmit={submit} className="stack auth-stack">
@@ -256,15 +279,30 @@ export function Signup() {
         <button className="btn btn-primary btn-block auth-primary-button" disabled={busy}>{busy ? 'Creating account...' : 'Submit'}</button>
         <AuthDivider />
         <div className="auth-social-grid"><GoogleBtn onClick={google} busy={busy} /></div>
+        <p className="note">After verifying your account, you can add a passkey from My Account.</p>
       </form>
     </Shell>
+    {cookieNoticeOpen && createPortal(
+      <div className="auth-cookie-backdrop">
+        <aside className="auth-cookie-card" role="dialog" aria-modal="true" aria-label="Cookies information">
+          <div className="auth-cookie-copy">
+            <b>Cookies keep Swint' working smoothly</b>
+            <p>This website uses essential cookies and browser storage to provide account access, security, preferences, and the best experience.</p>
+            <Link to="/cookies">Read our Cookies Policy</Link>
+          </div>
+          <button type="button" className="auth-cookie-accept" onClick={acceptCookies}>Accept</button>
+        </aside>
+      </div>,
+      document.body
+    )}
+    </>
   );
 }
 
 export function Login() {
   const nav = useNavigate();
   const location = useLocation();
-  const { err, busy, run } = useSubmit();
+  const { err, busy, run, setErr } = useSubmit();
   const invitationUsed = location.state?.invitationUsed === true;
   const [f, setF] = useState({ email: location.state?.email || '', password: '' });
   const [showPassword, setShowPassword] = useState(false);
@@ -276,6 +314,23 @@ export function Login() {
   const go = (user) => nav(user.emailVerified ? returnTo : '/verify-email', { replace: true, state: location.state });
   const submit = (e) => { e.preventDefault(); run(async () => go((await signInWithEmailAndPassword(auth, f.email, f.password)).user)); };
   const google = () => run(async () => go((await signInWithPopup(auth, googleProvider)).user));
+  const passkey = () => run(async () => {
+    try {
+      if (!window.isSecureContext || !window.PublicKeyCredential) {
+        throw new Error('Passkey sign-in needs a supported browser and a secure HTTPS connection.');
+      }
+      if (window.location.origin !== 'https://swint-2027.web.app') {
+        throw new Error('Passkey sign-in is currently available from https://swint-2027.web.app only.');
+      }
+      const { options, challengeId } = await requestPasskeyAction('authentication-options');
+      const response = await startAuthentication({ optionsJSON: options });
+      const { firebaseToken } = await requestPasskeyAction('authentication-verify', { challengeId, response });
+      const credential = await signInWithCustomToken(auth, firebaseToken);
+      go(credential.user);
+    } catch (passkeyError) {
+      setErr(passkeyError.message || friendly(passkeyError));
+    }
+  });
   return (
     <Shell
       title="Welcome back"
@@ -285,6 +340,7 @@ export function Login() {
       flip
       scrollable
       bottomArt="/illustrations/switch-role-bottom.png"
+      showAmbientAudio
       footer={invitationUsed ? 'Sign in with the account that accepted your invitation.' : <>Don't have an account? <AuthSwitchLink to="/signup">Sign up</AuthSwitchLink></>}
     >
       <form onSubmit={submit} className="stack auth-stack">
@@ -295,6 +351,9 @@ export function Login() {
         <button className="btn btn-primary btn-block auth-primary-button" disabled={busy}>{busy ? 'Signing in...' : 'Sign In'}</button>
         <AuthDivider />
         <div className="auth-social-grid"><GoogleBtn onClick={google} busy={busy} /></div>
+        <button type="button" className="auth-social-button auth-passkey-button" onClick={passkey} disabled={busy || !window.isSecureContext || !window.PublicKeyCredential}>
+          <Fingerprint size={18} aria-hidden="true" /><span>Sign in with a passkey</span>
+        </button>
       </form>
     </Shell>
   );
@@ -349,7 +408,7 @@ export function VerifyEmail() {
   }, [completeVerification, setErr, user]);
   if (ready && !user) return <Navigate to="/login" replace />;
   return (
-    <Shell title="Verify your email" sub={user ? `We sent a link to ${user.email}. Open it, then come back here.` : ''} caption="One quick check, then you’re back on track." scene="mail">
+    <Shell title="Verify your email" sub={user ? `We sent a link to ${user.email}. Open it, then come back here.` : ''} caption="One quick check, then you’re back on track." scene="mail" showAmbientAudio>
       <div className="stack">
         {msg && <p className="ok" role="status">{msg}</p>}
         {err && <p className="error" role="alert">{err}</p>}
@@ -367,7 +426,7 @@ export function ForgotPassword() {
   const [sent, setSent] = useState(false);
   const submit = (e) => { e.preventDefault(); run(async () => { await sendPasswordResetEmail(auth, email); setSent(true); }); };
   return (
-    <Shell title="Reset your password" sub="Enter your email and we will send you a reset link." caption="A reset link is a small detour, not a dead end." scene="key">
+    <Shell title="Reset your password" sub="Enter your email and we will send you a reset link." caption="A reset link is a small detour, not a dead end." scene="key" showAmbientAudio>
       <form onSubmit={submit} className="stack">
         {sent ? <p className="ok" role="status">If an account uses {email}, a reset link is on its way.</p> : (
           <>

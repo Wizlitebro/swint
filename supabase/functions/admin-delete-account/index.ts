@@ -1,4 +1,5 @@
 import { db, handler, HttpError, json, requireUser } from '../_shared/util.ts';
+import { getFirebaseAdminAccessToken } from '../_shared/firebase_admin.ts';
 
 const IMAGE_BUCKET = 'item-images';
 const DELETABLE_PROFILE_ROLES = new Set([
@@ -79,9 +80,40 @@ async function removeLinkedImages(paths: string[]) {
       ({ error } = await db.storage.from(IMAGE_BUCKET).remove(uniquePaths.slice(offset, offset + 100)));
     } catch (cleanupError) {
       console.error('Supabase item-photo cleanup could not be confirmed:', cleanupError);
-      throw new HttpError(500, 'Supabase could not confirm item-photo cleanup. The profile remains disabled; check the account and retry cleanup.');
+      throw new HttpError(500, 'Supabase could not confirm item-photo cleanup. The profile was not deleted; check the account and retry cleanup.');
     }
     if (error) throw new HttpError(500, `Linked item photos could not be removed from Supabase: ${error.message}. Retry the account cleanup to finish.`);
+  }
+}
+
+async function deleteFirebaseAccount(projectId: string, accessToken: string, profileId: string) {
+  const url = `https://identitytoolkit.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/accounts:batchDelete`;
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ localIds: [profileId], force: true }),
+    });
+  } catch {
+    throw new HttpError(502, 'Could not reach Firebase to delete the Authentication account. The Swint profile was not deleted; retry from People.');
+  }
+
+  const result = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new HttpError(502, `Firebase could not delete the Authentication account (${response.status}). The Swint profile was not deleted; retry from People.`);
+  }
+
+  const errors = Array.isArray(result?.errors) ? result.errors : [];
+  const failure = errors.find((entry: { message?: string }) => entry?.message !== 'USER_NOT_FOUND');
+  if (failure) {
+    throw new HttpError(502, `Firebase could not confirm deletion of the Authentication account${failure.message ? `: ${failure.message}` : ''}. The Swint profile was not deleted; retry from People.`);
+  }
+  if (errors.length === 0 && result?.usersDeleted !== 1) {
+    throw new HttpError(502, 'Firebase did not confirm deletion of the Authentication account. The Swint profile was not deleted; retry from People.');
   }
 }
 
@@ -95,11 +127,11 @@ Deno.serve(handler(async (req) => {
   if (!profileId) throw new HttpError(400, 'Choose an account to delete.');
   if (profileId === actor.id) throw new HttpError(400, 'You cannot delete your own Super Admin account.');
 
-  let target: { id: string; role: string } | null;
+  let target: { id: string; role: string; primary_role: string | null; available_roles: string[] | null } | null;
   let targetError: { message: string } | null;
   try {
     ({ data: target, error: targetError } = await db.from('profiles')
-      .select('id,role')
+      .select('id,role,primary_role,available_roles')
       .eq('id', profileId)
       .maybeSingle());
   } catch (error) {
@@ -107,11 +139,17 @@ Deno.serve(handler(async (req) => {
     throw new HttpError(502, 'Could not load the selected account from Supabase. No deletion was started; check your connection and retry.');
   }
   if (targetError) throw new HttpError(500, `Could not load the target account: ${targetError.message}`);
-  if (!target || !DELETABLE_PROFILE_ROLES.has(target.role)) {
+  const targetRoles = new Set([
+    target?.role,
+    target?.primary_role,
+    ...(Array.isArray(target?.available_roles) ? target.available_roles : []),
+  ].filter((role): role is string => Boolean(role)));
+  if (!target || targetRoles.has('super_admin') || ![...targetRoles].some((role) => DELETABLE_PROFILE_ROLES.has(role))) {
     throw new HttpError(404, 'Account not found or cannot be managed.');
   }
 
   const imagePaths = await getLinkedImagePaths(profileId);
+  const firebase = await getFirebaseAdminAccessToken();
   let preflightError: { message: string } | null;
   try {
     ({ error: preflightError } = await db.rpc('admin_prepare_permanent_account_deletion', {
@@ -124,6 +162,7 @@ Deno.serve(handler(async (req) => {
   if (preflightError) throw new HttpError(409, preflightError.message);
 
   await removeLinkedImages(imagePaths);
+  await deleteFirebaseAccount(firebase.projectId, firebase.accessToken, profileId);
 
   let deletionError: { message: string } | null;
   try {
@@ -132,11 +171,11 @@ Deno.serve(handler(async (req) => {
     }));
   } catch (error) {
     console.error('Supabase account purge could not be confirmed:', error);
-    throw new HttpError(500, 'Supabase could not confirm the profile and linked-record cleanup. Check People and Supabase before retrying.');
+    throw new HttpError(500, 'Firebase Authentication was deleted, but Supabase could not confirm deletion of the profile and linked records. Retry permanent deletion from People to finish.');
   }
   if (deletionError) {
     console.error('Supabase account data purge failed:', deletionError);
-    throw new HttpError(500, `Linked Supabase data could not be purged: ${deletionError.message}. Retry the account cleanup to finish.`);
+    throw new HttpError(500, `Firebase Authentication was deleted, but linked Swint data could not be purged: ${deletionError.message}. Retry permanent deletion from People to finish.`);
   }
 
   return json({ deleted: true });

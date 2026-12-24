@@ -1,5 +1,40 @@
-import { useEffect, useId, useRef } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
+
+export function useConfirmDialog() {
+  const [configuration, setConfiguration] = useState(null);
+  const resolveRef = useRef(null);
+
+  const confirm = useCallback((options) => new Promise((resolve) => {
+    resolveRef.current?.(false);
+    resolveRef.current = resolve;
+    setConfiguration(options);
+  }), []);
+
+  const settle = useCallback((confirmed) => {
+    const resolve = resolveRef.current;
+    resolveRef.current = null;
+    setConfiguration(null);
+    resolve?.(confirmed);
+  }, []);
+
+  useEffect(() => () => {
+    resolveRef.current?.(false);
+    resolveRef.current = null;
+  }, []);
+
+  return {
+    confirm,
+    dialog: (
+      <ConfirmDialog
+        {...configuration}
+        open={Boolean(configuration)}
+        onConfirm={() => settle(true)}
+        onCancel={() => settle(false)}
+      />
+    ),
+  };
+}
 
 export default function ConfirmDialog({
   open,

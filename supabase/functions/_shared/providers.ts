@@ -1,6 +1,16 @@
 import { db, HttpError } from './util.ts';
 import { getGateway } from './gateways/registry.ts';
 
+async function markFailed(p: any) {
+  const { error } = await db.from('payments').update({ status: 'failed' }).eq('id', p.id).in('status', ['initiated', 'pending']);
+  if (error) throw error;
+  const { error: releaseError } = await db.rpc('release_payment_fee', { p_payment_id: p.id });
+  if (releaseError) {
+    console.error('Could not release payment fee reservation:', releaseError.message);
+    throw new HttpError(502, 'The payment failed, but Swint could not release its fee reservation. Contact support with your payment reference.');
+  }
+}
+
 export const paystackInit = getGateway('paystack').initialize;
 export const paystackVerify = getGateway('paystack').verifyTransaction;
 export const flutterwaveInit = getGateway('flutterwave').initialize;
@@ -38,7 +48,7 @@ export async function settle(p: any, flutterwaveTransactionId?: string): Promise
       }
       return data?.status ?? p.status;
     }
-    if (d.status === 'failed') await db.from('payments').update({ status: 'failed' }).eq('id', p.id).in('status', ['initiated', 'pending']);
+    if (d.status === 'failed') await markFailed(p);
   } else if (p.provider === 'flutterwave') {
     const transactionId = String(flutterwaveTransactionId || p.provider_tx_id || '').trim();
     if (!transactionId) return p.status;
@@ -73,7 +83,7 @@ export async function settle(p: any, flutterwaveTransactionId?: string): Promise
       return data?.status ?? p.status;
     }
     if (['failed', 'cancelled'].includes(status)) {
-      await db.from('payments').update({ status: 'failed' }).eq('id', p.id).in('status', ['initiated', 'pending']);
+      await markFailed(p);
     }
   } else {
     const d = await getGateway('opay').verifyTransaction(p.provider_ref);
@@ -90,7 +100,7 @@ export async function settle(p: any, flutterwaveTransactionId?: string): Promise
       }
       return data?.status ?? p.status;
     }
-    if (d.status === 'FAIL' || d.status === 'CLOSE') await db.from('payments').update({ status: 'failed' }).eq('id', p.id).in('status', ['initiated', 'pending']);
+    if (d.status === 'FAIL' || d.status === 'CLOSE') await markFailed(p);
   }
   const { data } = await db.from('payments').select('status').eq('id', p.id).single();
   return data?.status ?? p.status;
