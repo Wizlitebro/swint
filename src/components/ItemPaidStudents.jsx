@@ -6,8 +6,9 @@ import { downloadCsv } from '../lib/csv.js';
 import { fetchAllPages } from '../lib/supabasePages.js';
 import PaymentProviderLogo from './PaymentProviderLogo.jsx';
 import { naira } from './DashShell.jsx';
+import ProviderSettlementLabel from './ProviderSettlementLabel.jsx';
 
-const STATUSES = ['success', 'pending', 'initiated', 'failed'];
+const STATUSES = ['success', 'pending', 'initiated', 'failed', 'cancelled'];
 const PAYMENT_COLUMNS = 'id,item_id,payer_id,payer_name,tx_code,provider,provider_ref,flag,amount_kobo,total_kobo,status,paid_at,created_at';
 
 const dateLabel = (value) => value
@@ -135,18 +136,18 @@ export default function ItemPaidStudents({ item, onBack }) {
               <tr key={payment.id}>
                 <td>{payment.student_name}</td>
                 <td>{payment.matric_number || 'Not provided'}</td>
-                <td>{dateLabel(payment.paid_at)}</td>
+                <td>{dateLabel(payment.paid_at)}{['flutterwave', 'paystack'].includes(String(payment.provider || '').toLowerCase()) && payment.status === 'success' && <ProviderSettlementLabel paidAt={payment.paid_at} provider={payment.provider} />}</td>
                 <td className="currency">{naira(payment.total_kobo)}</td>
-                <td><span className="badge">{payment.status}</span></td>
-                <td>
-                  <small className="payment-list-provider">
+                <td><span className="badge">{payment.status === 'success' ? 'Paid' : payment.status[0].toUpperCase() + payment.status.slice(1)}</span></td>
+                <td className="payment-proof-cell">
+                  <div className="payment-list-provider">
                     {payment.provider
                       ? <PaymentProviderLogo provider={payment.provider} className="payment-provider-logo--compact" />
                       : 'Provider unavailable'}
-                    {payment.tx_code ? ` · Tx ${payment.tx_code}` : ''}
-                  </small>
-                  {payment.provider_ref && <small>Ref {payment.provider_ref}</small>}
-                  {payment.flag && <small>Review: {payment.flag}</small>}
+                  </div>
+                  {payment.tx_code && <small className="payment-proof-reference">Tx {payment.tx_code}</small>}
+                  {payment.provider_ref && <small className="payment-list-ref">Ref {payment.provider_ref}</small>}
+                  {payment.flag && <small className="payment-proof-reference">Review: {payment.flag}</small>}
                 </td>
               </tr>
             ))}</tbody>

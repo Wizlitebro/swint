@@ -27,10 +27,12 @@ export default function PortalAccountDetails({ profile, user, roleLabel, showSec
     <section className="portal-account-details" aria-labelledby="portal-account-title">
       <div>
         <p className="institution-admin-eyebrow">ACCOUNT</p>
-        <h2 id="portal-account-title">My Account</h2>
-        {['Super Admin', 'Institution administrator'].includes(roleLabel) && (
-          <span className="portal-account-verified"><BadgeCheck size={16} aria-hidden="true" />Verified</span>
-        )}
+        <div className="portal-account-title-row">
+          <h2 id="portal-account-title">My Account</h2>
+          {['Super Admin', 'Institution administrator'].includes(roleLabel) && (
+            <span className="portal-account-verified"><BadgeCheck size={16} aria-hidden="true" />Verified</span>
+          )}
+        </div>
         <p className="portal-account-description">Your signed-in profile and portal access.</p>
       </div>
       <DisplayNameEditor />
@@ -43,17 +45,20 @@ export default function PortalAccountDetails({ profile, user, roleLabel, showSec
   );
 
   if (!showSecuritySummary) {
-    return <div className="portal-account-dashboard">{accountCard}<AmbientAudioPreference /><SoundEffectsPreference /><PasskeyManagement /></div>;
+    const dashboardClass = roleLabel === 'Non-academic staff'
+      ? 'portal-account-dashboard portal-account-dashboard-staff'
+      : 'portal-account-dashboard';
+    return <div className={dashboardClass}>{accountCard}<AmbientAudioPreference /><SoundEffectsPreference /><PasskeyManagement /></div>;
   }
 
   return (
-    <div className="portal-account-dashboard">
+    <div className="portal-account-dashboard portal-account-dashboard-admin">
       {accountCard}
       <AmbientAudioPreference />
       <SoundEffectsPreference />
       <PasskeyManagement />
       <NotificationSettings />
-      <section className="portal-account-panel" aria-labelledby="portal-account-security-title">
+      <section className="portal-account-panel portal-account-security" aria-labelledby="portal-account-security-title">
         <div className="portal-account-panel-heading">
           <div><p className="institution-admin-eyebrow">SECURITY</p><h2 id="portal-account-security-title">Security &amp; access</h2></div>
         </div>

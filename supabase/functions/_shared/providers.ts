@@ -1,5 +1,6 @@
 import { db, HttpError } from './util.ts';
 import { getGateway } from './gateways/registry.ts';
+import { flutterwaveAmountMatchesKobo } from '../../../shared/flutterwave-fees.ts';
 
 async function markFailed(p: any) {
   const { error } = await db.from('payments').update({ status: 'failed' }).eq('id', p.id).in('status', ['initiated', 'pending']);
@@ -66,7 +67,8 @@ export async function settle(p: any, flutterwaveTransactionId?: string): Promise
     }
     const status = String(d.status || '').toLowerCase();
     if (status === 'successful') {
-      if (String(d.currency || '').toUpperCase() !== 'NGN' || Math.round(Number(d.amount) * 100) !== Number(p.total_kobo)) {
+      if (String(d.currency || '').toUpperCase() !== 'NGN'
+        || !flutterwaveAmountMatchesKobo(d.amount, Number(p.total_kobo))) {
         await db.from('payments').update({ flag: 'amount_mismatch' }).eq('id', p.id);
         return p.status;
       }

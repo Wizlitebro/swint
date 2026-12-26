@@ -1,12 +1,18 @@
 import { db, env, handler, HttpError, json, requireUser } from '../_shared/util.ts';
 import { getGateway } from '../_shared/gateways/registry.ts';
 import { settle } from '../_shared/providers.ts';
-import { estimateProviderFeeKobo } from '../../../shared/payment-fees.ts';
+import { estimateProviderFeeKobo, getPaystackTransactionChargeKobo } from '../../../shared/payment-fees.ts';
+import {
+  calculateFlutterwaveCustomerFeeKobo,
+  calculateFlutterwaveFeeBreakdown,
+} from '../../../shared/flutterwave-fees.ts';
+import { itemMatchesStudentAudience } from '../_shared/payment-audience.ts';
 
 Deno.serve(handler(async (req) => {
   const requestStartedAt = performance.now();
   const me = await requireUser(req);
-  const { item_id, provider } = await req.json();
+  const { item_id, provider, preview } = await req.json();
+  const isPreview = preview === true;
   const activeRole = me.active_role || me.role;
   const hasStudentRole = me.role === 'student'
     || me.primary_role === 'student'
@@ -65,16 +71,10 @@ Deno.serve(handler(async (req) => {
   if (item.deadline && new Date(item.deadline) < new Date()) throw new HttpError(409, 'The deadline for this item has passed.');
   if (!item.providers.includes(provider)) throw new HttpError(400, 'This item does not accept that payment method.');
 
-  if (item.rep_approval_status === 'approved') {
-    if (!item.course_id || !item.programme_id || !item.cohort_id
-      || item.programme_id !== me.programme_id || item.cohort_id !== me.cohort_id) {
-      throw new HttpError(403, 'This payment is for a different programme or class/cohort.');
-    }
-  } else if (item.course_id) {
-    if (!item.programme_id || !item.cohort_id
-      || item.programme_id !== me.programme_id || item.cohort_id !== me.cohort_id) {
-      throw new HttpError(403, 'This payment is for a different programme or class/cohort.');
-    }
+  if (!itemMatchesStudentAudience(item, me)) {
+    throw new HttpError(403, 'This payment is for a different programme or class/cohort.');
+  }
+  if (item.course_id && item.rep_approval_status !== 'approved') {
     const { data: enr } = await db.from('enrollments').select('student_id')
       .eq('course_id', item.course_id).eq('student_id', me.id).maybeSingle();
     if (!enr) throw new HttpError(403, 'Join this course first, then you can pay.');
@@ -83,7 +83,23 @@ Deno.serve(handler(async (req) => {
     throw new HttpError(400, 'You cannot pay for your own item.');
   }
 
-  const fee = feeResult.data.value;
+  const { data: schoolFeePolicy, error: schoolFeeError } = await db.from('institution_fee_requests')
+    .select('active_mode,active_free_successful_sales,active_percent_bps')
+    .eq('school_id', item.school_id)
+    .maybeSingle();
+  if (schoolFeeError) {
+    console.error('Could not load the institution fee policy:', schoolFeeError.message);
+    throw new HttpError(500, 'Could not load this institution’s payment fee policy. Try again.');
+  }
+  const globalFee = feeResult.data.value;
+  const fee = schoolFeePolicy?.active_mode
+    ? {
+      ...globalFee,
+      mode: schoolFeePolicy.active_mode,
+      free_successful_sales: schoolFeePolicy.active_free_successful_sales,
+      percent_bps: schoolFeePolicy.active_percent_bps,
+    }
+    : globalFee;
   const ledgerReadStartedAt = performance.now();
   const [existingResult, payoutResult] = await Promise.all([
     db.from('payments')
@@ -114,21 +130,6 @@ Deno.serve(handler(async (req) => {
     throw new HttpError(409, 'You have already paid for this item.');
   }
 
-  // Reuse an unresolved checkout rather than creating a second charge attempt.
-  for (const open of existing ?? []) {
-    const settledStatus = await settle(open);
-    if (settledStatus === 'success') {
-      throw new HttpError(409, 'You have already paid for this item.');
-    }
-    if (settledStatus !== 'failed') {
-      if (open.provider !== provider) {
-        throw new HttpError(409, 'An earlier payment is still being confirmed. Continue with the same payment method or wait for its status to be resolved.');
-      }
-      if (open.checkout_url) return json({ url: open.checkout_url, reused: true });
-      throw new HttpError(409, 'Your earlier payment is still being confirmed. Wait a moment and check its status before trying again.');
-    }
-  }
-
   if (!payout?.is_active || !payout.is_verified) {
     throw new HttpError(409, `The collector has not configured an active ${provider} payment option.`);
   }
@@ -140,6 +141,38 @@ Deno.serve(handler(async (req) => {
     throw new HttpError(409, 'OPay payments must use the platform ledger. Reconnect OPay from the collector payout settings.');
   }
 
+  if (!isPreview) {
+    // Keep the same checkout reusable; switching providers cancels its open attempt atomically.
+    for (const open of existing ?? []) {
+      if (open.provider !== provider) {
+        const { data: cancellationStatus, error: cancellationError } = await db.rpc('cancel_payment', {
+          p_payment_id: open.id,
+          p_payer_id: me.id,
+        });
+        if (cancellationError) {
+          console.error('Could not cancel the previous payment attempt:', cancellationError.message);
+          throw new HttpError(500, 'Could not cancel the earlier payment attempt. Try again before choosing another method.');
+        }
+        if (cancellationStatus === 'success') {
+          throw new HttpError(409, 'Your earlier payment was confirmed. You have already paid for this item.');
+        }
+        if (!['cancelled', 'failed'].includes(cancellationStatus)) {
+          throw new HttpError(409, 'The earlier payment could not be cancelled. Check its status before trying another method.');
+        }
+        continue;
+      }
+
+      const settledStatus = await settle(open);
+      if (settledStatus === 'success') {
+        throw new HttpError(409, 'You have already paid for this item.');
+      }
+      if (settledStatus !== 'failed') {
+        if (open.checkout_url) return json({ url: open.checkout_url, reused: true });
+        throw new HttpError(409, 'Your earlier payment is still being confirmed. Wait a moment and check its status before trying again.');
+      }
+    }
+  }
+
   const id = crypto.randomUUID();
   const ref = 'swt_' + id.replaceAll('-', '');
   let feeKobo = 0;
@@ -147,6 +180,7 @@ Deno.serve(handler(async (req) => {
     const { data, error } = await db.rpc('reserve_payment_fee', {
       p_payment_id: id,
       p_payee_id: item.payee_id,
+      p_school_id: item.school_id,
     });
     if (error) {
       console.error('Could not reserve payment fee:', error.message);
@@ -154,20 +188,73 @@ Deno.serve(handler(async (req) => {
     }
     feeKobo = Number(data ?? 0);
   } else if (fee.enabled) {
-    feeKobo = Math.round((item.amount_kobo * (fee.percent_bps || 10)) / 10000);
+    feeKobo = Math.round((item.amount_kobo * (fee.percent_bps ?? 10)) / 10000);
   }
   const platformFeeBearer = item.platform_fee_bearer || fee.bearer || 'payee';
   const providerFeeBearer = item.provider_fee_bearer || 'payee';
-  const gatewayFeeEstimateKobo = providerFeeBearer === 'payer' && fee.provider_fee_estimates_enabled === true
+  const gatewayFeeEstimateKobo = provider !== 'flutterwave'
+    && providerFeeBearer === 'payer' && fee.provider_fee_estimates_enabled === true
     ? estimateProviderFeeKobo(
       item.amount_kobo + (platformFeeBearer === 'payer' ? feeKobo : 0),
       fee.provider_fee_estimate,
     )
     : 0;
   const configuredGatewayFeeKobo = gatewayFeeEstimateKobo ?? 0;
-  const total = item.amount_kobo
-    + (platformFeeBearer === 'payer' ? feeKobo : 0)
-    + configuredGatewayFeeKobo;
+  const flutterwaveFeeBreakdown = provider === 'flutterwave' && feeKobo > 0
+    ? calculateFlutterwaveFeeBreakdown(item.amount_kobo, feeKobo, platformFeeBearer)
+    : null;
+  const splitCommissionKobo = provider === 'flutterwave'
+    ? flutterwaveFeeBreakdown?.splitCommissionKobo ?? feeKobo
+    : feeKobo;
+  const paystackTransactionCharge = splitCommissionKobo;
+  if (provider === 'paystack' && getPaystackTransactionChargeKobo(paystackTransactionCharge) === null) {
+    if (fee.enabled && fee.mode === 'flat') {
+      const { error: releaseError } = await db.rpc('release_payment_fee', { p_payment_id: id });
+      if (releaseError) {
+        console.error('Could not release payment fee reservation:', releaseError.message);
+      }
+    }
+    throw new HttpError(409, 'Paystack checkout requires a positive Swint fee. Contact the collector or try again later.');
+  }
+  const total = flutterwaveFeeBreakdown?.totalChargedKobo
+    ?? item.amount_kobo
+      + (platformFeeBearer === 'payer' ? feeKobo : 0)
+      + configuredGatewayFeeKobo;
+  const flutterwaveCustomerBearsFee = provider === 'flutterwave'
+    && env('FLUTTERWAVE_CUSTOMER_BEARS_FEE').trim().toLowerCase() === 'true';
+  const flutterwaveCustomerFeeKobo = provider === 'flutterwave'
+    ? calculateFlutterwaveCustomerFeeKobo(total, flutterwaveCustomerBearsFee)
+    : 0;
+  const finalTotalKobo = total + flutterwaveCustomerFeeKobo;
+  if (!Number.isSafeInteger(finalTotalKobo)) {
+    throw new HttpError(400, 'The payment total is too large to process.');
+  }
+
+  if (isPreview) {
+    if (fee.enabled && fee.mode === 'flat') {
+      const { error: releaseError } = await db.rpc('release_payment_fee', { p_payment_id: id });
+      if (releaseError) {
+        console.error('Could not release payment fee quote reservation:', releaseError.message);
+        throw new HttpError(500, 'Could not finish the payment estimate. Try again.');
+      }
+    }
+    return json({
+      quote: {
+        itemPriceKobo: item.amount_kobo,
+        swintFeeDisplayedKobo: feeKobo,
+        payerSwintFeeKobo: platformFeeBearer === 'payer' ? feeKobo : 0,
+        payerVatGrossUpKobo: platformFeeBearer === 'payer'
+          ? flutterwaveFeeBreakdown?.vatGrossUpKobo ?? 0
+          : 0,
+        gatewayFeeKobo: provider === 'flutterwave'
+          ? flutterwaveCustomerFeeKobo
+          : configuredGatewayFeeKobo,
+        initializedTotalKobo: total,
+        finalTotalKobo,
+        whoPaysSwintFee: platformFeeBearer,
+      },
+    });
+  }
 
   const insertStartedAt = performance.now();
   const { error } = await db.from('payments').insert({
@@ -179,7 +266,13 @@ Deno.serve(handler(async (req) => {
     course_id: item.course_id,
     amount_kobo: item.amount_kobo,
     fee_kobo: feeKobo,
-    estimated_gateway_fee_kobo: gatewayFeeEstimateKobo,
+    swint_fee_displayed_kobo: feeKobo,
+    vat_gross_up_kobo: flutterwaveFeeBreakdown?.vatGrossUpKobo ?? 0,
+    split_commission_kobo: splitCommissionKobo,
+    who_pays_swint_fee: platformFeeBearer,
+    estimated_gateway_fee_kobo: provider === 'flutterwave'
+      ? flutterwaveCustomerFeeKobo
+      : gatewayFeeEstimateKobo,
     total_kobo: total,
     provider,
     provider_ref: ref,
@@ -213,9 +306,7 @@ Deno.serve(handler(async (req) => {
           callback_url: returnUrl,
           subaccount: payout.subaccount_id,
           bearer: 'subaccount',
-          ...(feeKobo > 0 ? {
-            transaction_charge: feeKobo,
-          } : {}),
+          transaction_charge: paystackTransactionCharge,
           metadata: { payment_id: id, item_id: item.id },
         });
     } else if (provider === 'flutterwave') {
@@ -232,8 +323,9 @@ Deno.serve(handler(async (req) => {
         subaccounts: [{
           id: payout.subaccount_id,
           transaction_charge_type: 'flat',
-          transaction_charge: Number((feeKobo / 100).toFixed(2)),
+          transaction_charge: Number((splitCommissionKobo / 100).toFixed(2)),
         }],
+        payment_options: 'card, banktransfer, ussd, opay',
         meta: { payment_id: id, item_id: item.id },
       });
     } else {

@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { BookOpen, CalendarDays, MapPin, ReceiptText } from 'lucide-react';
 import { naira } from './DashShell.jsx';
 import PaymentProviderLogo from './PaymentProviderLogo.jsx';
+import ProviderSettlementLabel from './ProviderSettlementLabel.jsx';
 import { sb } from '../supabase';
 
 // mode "paid": my receipts. mode "received": money people paid to me.
@@ -57,11 +58,19 @@ export default function PaymentList({ rows, mode, empty }) {
         const events = statusEvents[p.id] || [];
         const reached = (status) => events.some((event) => event.to_status === status);
         const completed = p.status === 'success';
+        const cancelled = p.status === 'cancelled';
         const processing = p.status === 'pending' || reached('pending') || completed;
         const providerKey = String(p.provider || '').toLowerCase();
         const providerClass = mode === 'received' && ['paystack', 'opay', 'flutterwave'].includes(providerKey)
           ? ` payment-progress--${providerKey}`
           : '';
+        const statusLabel = {
+          success: 'Paid',
+          pending: 'Pending',
+          initiated: 'Started',
+          failed: 'Failed',
+          cancelled: 'Cancelled',
+        }[p.status] || p.status || 'Unknown';
         const timeline = [
           { label: 'Started', done: true, at: events.find((event) => event.to_status === 'initiated')?.changed_at || p.created_at },
           { label: 'Processing', done: processing, at: events.find((event) => event.to_status === 'pending')?.changed_at },
@@ -71,7 +80,7 @@ export default function PaymentList({ rows, mode, empty }) {
         return (
           <li key={p.id}>
             <div className="payment-copy"><b>{item?.title}</b>
-              <span>{mode === 'received' ? `${p.student_name || p.payer_name || 'Student'} · ` : ''}<span className="badge">{p.status || 'unknown'}</span> · <span className="mono">{p.tx_code}</span> · {p.paid_at ? new Date(p.paid_at).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' }) : 'No payment date'}</span>
+              <span>{mode === 'received' ? `${p.student_name || p.payer_name || 'Student'} · ` : ''}<span className="badge">{statusLabel}</span> · <span className="mono">{p.tx_code}</span> · {p.paid_at ? new Date(p.paid_at).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' }) : 'No payment date'}</span>
               <ol className={`payment-progress${providerClass}`} aria-label="Payment progress">
                 {timeline.map((step, index) => {
                   const stepClasses = [
@@ -87,11 +96,15 @@ export default function PaymentList({ rows, mode, empty }) {
                 })}
               </ol>
               {p.status === 'failed' && <small className="error">This attempt was marked failed. Check with your bank or Swint support before retrying if you were charged.</small>}
+              {cancelled && <small className="error">Cancelled in Swint when another payment method was chosen. If you completed this provider checkout and were charged, it may still confirm; contact support if that happens.</small>}
               <div className="payment-details">
                 {mode === 'received' && p.matric_number && <small>Student ID: {p.matric_number}</small>}
                 {mode === 'received' && p.provider && <small className="payment-list-provider">Provider: <PaymentProviderLogo provider={p.provider} className="payment-provider-logo--compact" /></small>}
-                {mode === 'received' && p.provider_ref && <small>Ref: {p.provider_ref}</small>}
+                {mode === 'received' && p.provider_ref && <small className="payment-list-ref">Ref: {p.provider_ref}</small>}
                 {mode === 'received' && p.flag && <small>Review: {p.flag}</small>}
+                {mode === 'received' && ['flutterwave', 'paystack'].includes(providerKey) && completed && p.paid_at && (
+                  <ProviderSettlementLabel paidAt={p.paid_at} provider={providerKey} />
+                )}
                 {item?.course && <small><BookOpen size={13} aria-hidden="true" /><span>{item.course.code}: {item.course.title}{item.course.lecturer_name ? ` · ${item.course.lecturer_name}` : ''}</span></small>}
                 {academicPath && <small><MapPin size={13} aria-hidden="true" /><span>{academicPath}</span></small>}
                 {item?.deadline && <small><CalendarDays size={13} aria-hidden="true" /><span>Due {new Date(item.deadline).toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' })}</span></small>}

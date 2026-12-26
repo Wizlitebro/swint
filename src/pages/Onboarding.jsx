@@ -5,6 +5,7 @@ import { useAuth } from '../auth.jsx';
 import { sb } from '../supabase';
 import { Shell, Field } from './Auth.jsx';
 import { sortAcademicProgression } from '../lib/academicOrdering.js';
+import OnboardingIdentityCapture from '../components/OnboardingIdentityCapture.jsx';
 
 const PROFILE_TITLES = {
   student: ['Mr.', 'Miss'],
@@ -22,6 +23,8 @@ export default function Onboarding() {
   const [cohorts, setCohorts] = useState(null);
   const [f, setF] = useState({ role: 'student', title: '', school_id: '', academic_unit_id: '', department_id: '', programme_id: '', cohort_id: '', full_name: user?.displayName || '', matric_number: '' });
   const [registrationConfirmed, setRegistrationConfirmed] = useState(false);
+  const [identityPhoto, setIdentityPhoto] = useState('');
+  const [identityPhotoConsent, setIdentityPhotoConsent] = useState(false);
   const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (!ready || !user) return undefined;
@@ -129,9 +132,21 @@ export default function Onboarding() {
       setErr('Enter your matric number or application number.');
       return;
     }
+    const needsIdentityReview = ['lecturer', 'non_academic_staff'].includes(f.role);
+    if (needsIdentityReview && (!identityPhoto || !identityPhotoConsent)) {
+      setErr('Take a live camera photo and confirm the temporary identity-review notice before continuing.');
+      return;
+    }
     setBusy(true);
     try {
-      await onboard({ ...f, registration_confirmed: registrationConfirmed });
+      await onboard({
+        ...f,
+        registration_confirmed: registrationConfirmed,
+        ...(needsIdentityReview ? {
+          identity_photo_data_url: identityPhoto,
+          identity_photo_consent: identityPhotoConsent,
+        } : {}),
+      });
       nav('/dashboard', { replace: true });
     } catch (x) {
       const detail = x instanceof Error ? x.message : String(x);
@@ -145,14 +160,20 @@ export default function Onboarding() {
       <form onSubmit={submit} className="stack">
         <div className="choice onboarding-role-choice" role="radiogroup" aria-label="I am a">
           {['student', 'lecturer', 'non_academic_staff'].map((r) => (
-            <button type="button" key={r} role="radio" aria-checked={f.role === r} className={'btn ' + (f.role === r ? 'btn-primary' : 'btn-ghost')} onClick={() => setF((current) => ({ ...current, role: r, title: PROFILE_TITLES[r].includes(current.title) ? current.title : '' }))}>
+            <button type="button" key={r} role="radio" aria-checked={f.role === r} className={'btn ' + (f.role === r ? 'btn-primary' : 'btn-ghost')} onClick={() => {
+              setF((current) => ({ ...current, role: r, title: PROFILE_TITLES[r].includes(current.title) ? current.title : '' }));
+              if (r !== f.role) {
+                setIdentityPhoto('');
+                setIdentityPhotoConsent(false);
+              }
+            }}>
               {r === 'student' ? 'Student' : r === 'lecturer' ? 'Lecturer' : 'Non-academic staff'}
             </button>
           ))}
         </div>
         <p className="note">General Course Reps are assigned to a cohort by an Institution Admin through an email invitation from the Institution Admin portal.</p>
         {f.role === 'lecturer' && <p className="note">Enter your name and institution to request lecturer access. A Super Admin or institution administrator must approve your account before you can collect payments.</p>}
-        {f.role === 'non_academic_staff' && <p className="note">Create a personal account with your institution. Academic details are not required. Institution Admin access is granted separately through an invitation.</p>}
+        {f.role === 'non_academic_staff' && <p className="note">Submit a non-academic staff application for your institution. Academic details are not required. A Super Admin reviews your identity and grants this role before staff access is enabled. Institution Admin access is granted separately through an invitation.</p>}
         <label className="field">
           <span>Title <small>(optional)</small></span>
           <PillSelect
@@ -165,6 +186,15 @@ export default function Onboarding() {
           </PillSelect>
         </label>
         <Field label="Full name" value={f.full_name} onChange={(e) => setF({ ...f, full_name: e.target.value })} required />
+        {['lecturer', 'non_academic_staff'].includes(f.role) && (
+          <>
+            <OnboardingIdentityCapture photo={identityPhoto} onChange={setIdentityPhoto} />
+            <label className="checks onboarding-registration-confirmation">
+              <input type="checkbox" checked={identityPhotoConsent} onChange={(event) => setIdentityPhotoConsent(event.target.checked)} required />
+              <span>I consent to this temporary private identity photo being reviewed by authorized administrators and deleted under the retention period shown above.</span>
+            </label>
+          </>
+        )}
         {f.role === 'student' && (
           <label className="field onboarding-student-identifier-field">
             <span>Matric number or application number</span>
@@ -223,7 +253,7 @@ export default function Onboarding() {
             : 'I confirm that my institution and academic details are correct. I understand institution changes after onboarding require a complaint to Support for Super Admin review.'}</span>
         </label>
         {err && <p className="error" role="alert">{err}</p>}
-        <button className="btn btn-primary btn-block" disabled={busy || !schools?.length || !f.school_id || !registrationConfirmed || (f.role === 'student' && !f.matric_number.trim())}>{busy ? 'Saving...' : 'Continue'}</button>
+        <button className="btn btn-primary btn-block" disabled={busy || !schools?.length || !f.school_id || !registrationConfirmed || (f.role === 'student' && !f.matric_number.trim()) || (['lecturer', 'non_academic_staff'].includes(f.role) && (!identityPhoto || !identityPhotoConsent))}>{busy ? 'Saving...' : 'Continue'}</button>
       </form>
     </Shell>
   );

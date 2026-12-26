@@ -85,11 +85,29 @@ export default function SupportInbox({ adminMode = false, onNavigate }) {
     const tickets = data || [];
     if (adminMode && tickets.length) {
       const senderIds = [...new Set(tickets.map((ticket) => ticket.sender_id).filter(Boolean))];
-      const { data: senders } = await sb
+      const { data: senders, error: senderError } = await sb
         .from('profiles')
-        .select('id,display_name,full_name,email,school_id,school:schools(short_name,name)')
+        .select('id,display_name,full_name,email,school_id')
         .in('id', senderIds);
-      const senderMap = Object.fromEntries((senders || []).map((sender) => [sender.id, sender]));
+      if (senderError) {
+        setErr(`Could not load request senders: ${senderError.message}`);
+        setRows([]);
+        return;
+      }
+      const schoolIds = [...new Set((senders || []).map((sender) => sender.school_id).filter(Boolean))];
+      const { data: schools, error: schoolError } = schoolIds.length
+        ? await sb.from('schools').select('id,short_name,name').in('id', schoolIds)
+        : { data: [], error: null };
+      if (schoolError) {
+        setErr(`Could not load sender institutions: ${schoolError.message}`);
+        setRows([]);
+        return;
+      }
+      const schoolById = new Map((schools || []).map((school) => [school.id, school]));
+      const senderMap = Object.fromEntries((senders || []).map((sender) => [
+        sender.id,
+        { ...sender, school: schoolById.get(sender.school_id) || null },
+      ]));
       for (const ticket of tickets) ticket.sender = senderMap[ticket.sender_id] || null;
     }
     setRows(tickets);
@@ -569,6 +587,7 @@ export default function SupportInbox({ adminMode = false, onNavigate }) {
         </>
       )}
       {confirmationDialog}
+      <footer className="support-attribution">Powered by <strong>Swint'</strong></footer>
     </section>
   );
 }

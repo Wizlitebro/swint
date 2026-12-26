@@ -199,6 +199,7 @@ export default function CourseRepDashboard({ courses = [] }) {
           <section className="student-card student-rep-payout">
             <div className="student-card-heading"><div><span className="student-eyebrow">PAYOUT ACCOUNT</span><h2>Where funds go</h2></div></div>
             <p className="student-rep-payout-copy">Approved dues are paid to your account as the appointed course rep. Add a bank account to receive Paystack and Flutterwave payments when those methods are enabled.</p>
+            <p className="student-rep-payout-copy">For Paystack and Flutterwave subaccount payments, Swint shows Paid when the provider confirms the payment. Local bank settlement is generally expected the next Nigerian business day (T+1); weekends and public holidays move the estimate to the next business day. Check the provider dashboard for the actual settlement status.</p>
             <Payout />
           </section>
 

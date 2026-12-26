@@ -33,7 +33,13 @@ export async function getFirebaseAdminAccessToken() {
 
   let assertion: string;
   try {
-    const signingKey = await importPKCS8(account.private_key.replace(/\\n/g, '\n'), 'RS256');
+    const privateKey = account.private_key
+      .trim()
+      .replace(/^(['"])([\s\S]*)\1$/, '$2')
+      .replace(/\\r\\n/g, '\n')
+      .replace(/\\n/g, '\n')
+      .replace(/\r\n?/g, '\n');
+    const signingKey = await importPKCS8(privateKey, 'RS256');
     assertion = await new SignJWT({ scope: 'https://www.googleapis.com/auth/identitytoolkit' })
       .setProtectedHeader({ alg: 'RS256', typ: 'JWT' })
       .setIssuer(account.client_email)

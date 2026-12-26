@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, BookOpen, CalendarDays, Check, CircleCheck, Copy, CreditCard, ExternalLink, LayoutDashboard, LogIn, Pause, Play, ReceiptText, ShieldCheck, UserPlus } from 'lucide-react';
-import Logo from '../components/Logo.jsx';
+import LandingHeaderLogo from '../components/LandingHeaderLogo.jsx';
 import Footer from '../components/Footer.jsx';
 import HamburgerMenu from '../components/HamburgerMenu.jsx';
 import PaymentProviderLogo from '../components/PaymentProviderLogo.jsx';
@@ -357,7 +357,6 @@ function PaymentJourneyPreview() {
 export default function Landing() {
   const { settings } = useSiteSettings();
   const { user, profile, ready, needsOnboarding } = useAuth();
-  const [isScrolled, setIsScrolled] = useState(() => window.scrollY > 0);
   const accountPath = user
     ? !user.emailVerified ? '/verify-email' : needsOnboarding ? '/onboarding' : '/dashboard'
     : '';
@@ -367,13 +366,6 @@ export default function Landing() {
   const [institutions, setInstitutions] = useState([]);
   const [activeTestimonial, setActiveTestimonial] = useState(0);
   const [testimonialDirection, setTestimonialDirection] = useState('next');
-
-  useEffect(() => {
-    const updateScrollState = () => setIsScrolled(window.scrollY > 0);
-    window.addEventListener('scroll', updateScrollState, { passive: true });
-    updateScrollState();
-    return () => window.removeEventListener('scroll', updateScrollState);
-  }, []);
 
   useEffect(() => {
     let active = true;
@@ -451,7 +443,7 @@ export default function Landing() {
   return (
     <div className={`landing-page${settings.ambientAudioEnabled ? ' ambient-audio-enabled' : ''}`}>
       <header className="wrap nav">
-        <Logo animated scrolled={isScrolled} />
+        <LandingHeaderLogo />
         <AmbientAudioToggle className="landing-audio-control" />
         <HamburgerMenu label="Open main menu" className="landing-menu">
           <nav className="menu-items" aria-label="Main navigation">

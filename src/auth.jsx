@@ -9,7 +9,7 @@ import RefreshExperience from './components/RefreshExperience.jsx';
 const Ctx = createContext({ user: null, profile: null, ready: false });
 export const useAuth = () => useContext(Ctx);
 
-const SWITCHABLE_ROLE_ORDER = ['student', 'lecturer', 'institution_admin', 'general_course_rep', 'non_academic_staff'];
+const SWITCHABLE_ROLE_ORDER = ['student', 'lecturer', 'institution_admin', 'general_course_rep', 'non_academic_staff', 'super_admin'];
 
 export const switchableRolesFor = (profile) => {
   const candidates = new Set([
@@ -82,7 +82,7 @@ export const homeFor = (role) => ({
   super_admin: '/admin',
   institution_admin: '/institution-admin',
   general_course_rep: '/general-course-rep',
-  non_academic_staff: '/personal-account',
+  non_academic_staff: '/staff-access',
 }[role] || '/login');
 
 // roles omitted = any signed-in, verified user with a profile

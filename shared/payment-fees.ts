@@ -29,3 +29,12 @@ export function estimateProviderFeeKobo(amountKobo: number, config: unknown): nu
 export function hasProviderFeeEstimate(config: unknown): boolean {
   return estimateProviderFeeKobo(10000, config) !== null;
 }
+
+export function getPaystackTransactionChargeKobo(swintFeeDisplayedKobo: number | null | undefined): number | null {
+  if (typeof swintFeeDisplayedKobo !== 'number'
+    || !Number.isSafeInteger(swintFeeDisplayedKobo)
+    || swintFeeDisplayedKobo <= 0) {
+    return null;
+  }
+  return swintFeeDisplayedKobo;
+}

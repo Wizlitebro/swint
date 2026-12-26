@@ -2,6 +2,7 @@ import { db, handler, HttpError, json, requireUser } from '../_shared/util.ts';
 import { getFirebaseAdminAccessToken } from '../_shared/firebase_admin.ts';
 
 const IMAGE_BUCKET = 'item-images';
+const IDENTITY_PHOTO_BUCKET = 'onboarding-identity';
 const DELETABLE_PROFILE_ROLES = new Set([
   'student',
   'lecturer',
@@ -124,14 +125,15 @@ Deno.serve(handler(async (req) => {
 
   const body = await req.json().catch(() => ({}));
   const profileId = typeof body.profile_id === 'string' ? body.profile_id.trim() : '';
+  const authAlreadyDeleted = body.auth_already_deleted === true;
   if (!profileId) throw new HttpError(400, 'Choose an account to delete.');
   if (profileId === actor.id) throw new HttpError(400, 'You cannot delete your own Super Admin account.');
 
-  let target: { id: string; role: string; primary_role: string | null; available_roles: string[] | null } | null;
+  let target: { id: string; role: string; primary_role: string | null; available_roles: string[] | null; identity_photo_path: string | null } | null;
   let targetError: { message: string } | null;
   try {
     ({ data: target, error: targetError } = await db.from('profiles')
-      .select('id,role,primary_role,available_roles')
+      .select('id,role,primary_role,available_roles,identity_photo_path')
       .eq('id', profileId)
       .maybeSingle());
   } catch (error) {
@@ -149,7 +151,7 @@ Deno.serve(handler(async (req) => {
   }
 
   const imagePaths = await getLinkedImagePaths(profileId);
-  const firebase = await getFirebaseAdminAccessToken();
+  const firebase = authAlreadyDeleted ? null : await getFirebaseAdminAccessToken();
   let preflightError: { message: string } | null;
   try {
     ({ error: preflightError } = await db.rpc('admin_prepare_permanent_account_deletion', {
@@ -161,8 +163,19 @@ Deno.serve(handler(async (req) => {
   }
   if (preflightError) throw new HttpError(409, preflightError.message);
 
+  if (target.identity_photo_path
+    && (!target.identity_photo_path.startsWith(`${profileId}/`)
+      || target.identity_photo_path.split('/').some((part) => part === '.' || part === '..'))) {
+    throw new HttpError(500, 'The identity-review photo path is invalid. The account was not deleted; contact support.');
+  }
   await removeLinkedImages(imagePaths);
-  await deleteFirebaseAccount(firebase.projectId, firebase.accessToken, profileId);
+  if (target.identity_photo_path) {
+    const { error: photoError } = await db.storage.from(IDENTITY_PHOTO_BUCKET).remove([target.identity_photo_path]);
+    if (photoError) {
+      throw new HttpError(500, `The identity-review photo could not be removed from Supabase: ${photoError.message}. The account was not deleted; retry the cleanup.`);
+    }
+  }
+  if (firebase) await deleteFirebaseAccount(firebase.projectId, firebase.accessToken, profileId);
 
   let deletionError: { message: string } | null;
   try {
@@ -178,5 +191,5 @@ Deno.serve(handler(async (req) => {
     throw new HttpError(500, `Firebase Authentication was deleted, but linked Swint data could not be purged: ${deletionError.message}. Retry permanent deletion from People to finish.`);
   }
 
-  return json({ deleted: true });
+  return json({ deleted: true, auth_account_deleted: !authAlreadyDeleted });
 }));

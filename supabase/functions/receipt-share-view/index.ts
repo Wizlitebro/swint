@@ -7,7 +7,7 @@ Deno.serve(handler(async (req) => {
   if (!paymentId) throw new HttpError(404, 'This shared receipt link is invalid or has been disabled.');
 
   const { data: payment, error } = await db.from('payments')
-    .select('tx_code,status,total_kobo,amount_kobo,estimated_gateway_fee_kobo,payer_name,paid_at,provider,item:items(title,image_urls,payee_name,programme:academic_programmes(name,department:departments(name,academic_unit:academic_units(name),school:schools(short_name,name))),cohort:academic_cohorts(name),course:courses(code,title,lecturer_name))')
+    .select('tx_code,status,total_kobo,amount_kobo,fee_kobo,swint_fee_displayed_kobo,vat_gross_up_kobo,split_commission_kobo,who_pays_swint_fee,estimated_gateway_fee_kobo,payer_name,paid_at,provider,item:items(title,image_urls,payee_name,programme:academic_programmes(name,department:departments(name,academic_unit:academic_units(name),school:schools(short_name,name))),cohort:academic_cohorts(name),course:courses(code,title,lecturer_name))')
     .eq('id', paymentId)
     .maybeSingle();
   if (error) throw error;

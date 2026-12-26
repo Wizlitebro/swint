@@ -1,4 +1,5 @@
 import { db, env, handler, HttpError, json, requireUser } from '../_shared/util.ts';
+import { hasApprovedLecturerAccess } from '../_shared/lecturer-access.ts';
 
 function randomToken() {
   return [...crypto.getRandomValues(new Uint8Array(32))]
@@ -18,7 +19,7 @@ async function hashToken(token: string) {
 Deno.serve(handler(async (req) => {
   if (req.method !== 'POST') throw new HttpError(405, 'Use POST to prepare an invitation.');
   const me = await requireUser(req);
-  if (me.role !== 'lecturer' || !me.approved) throw new HttpError(403, 'Only approved lecturers can invite course reps.');
+  if (!hasApprovedLecturerAccess(me)) throw new HttpError(403, 'Only approved lecturers can invite course reps.');
 
   const payload = await req.json().catch(() => null);
   const courseId = typeof payload?.courseId === 'string' ? payload.courseId : '';

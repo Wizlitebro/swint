@@ -4,6 +4,16 @@ import { sb } from './supabase';
 export const DEFAULT_THEME_ID = 'warm-gradient';
 export const DEFAULT_AMBIENT_AUDIO_VOLUME = 0.07;
 export const MAX_AMBIENT_AUDIO_VOLUME = 0.15;
+const LEGACY_SITE_FAVICON_URL = 'https://nuukknqtpugtknqyygbp.supabase.co/storage/v1/object/public/site-assets/site-favicon/78e0d086-03da-49c2-bd29-3e9aee2a7e3f.png';
+const isLegacySiteFavicon = (url) => {
+  try {
+    const parsedUrl = new URL(url, 'https://swint-2027.web.app');
+    return parsedUrl.origin === new URL(LEGACY_SITE_FAVICON_URL).origin
+      && parsedUrl.pathname === new URL(LEGACY_SITE_FAVICON_URL).pathname;
+  } catch {
+    return false;
+  }
+};
 export const THEMES = [
   { id: 'warm-gradient', name: 'Warm Gradient', heading: 'Plus Jakarta Sans', body: 'Plus Jakarta Sans', colors: ['#AEB5C0', '#F3E9DC', '#EAC3A0'] },
   { id: 'sky-blue', name: 'Sky Blue', heading: 'Fraunces', body: 'Plus Jakarta Sans', colors: ['#F8FAFC', '#0BA4DB', '#011B33'] },
@@ -70,7 +80,7 @@ function normalizeSettings(value) {
   const savedFaviconUrl = typeof value?.faviconUrl === 'string' && value.faviconUrl.trim()
     ? value.faviconUrl.trim()
     : DEFAULT_SITE_SETTINGS.faviconUrl;
-  const faviconUrl = [
+  const faviconUrl = isLegacySiteFavicon(savedFaviconUrl) ? DEFAULT_SITE_SETTINGS.faviconUrl : [
     '/favicon.png',
     '/favicon.svg',
     '/favicon-32.png',
@@ -97,7 +107,7 @@ function normalizeSettings(value) {
     if (!/^https?:\/\//i.test(iconUrl) && (!iconUrl.startsWith('/') || iconUrl.startsWith('//'))) {
       throw new Error(`The saved ${size} favicon must use an HTTPS URL or a root-relative path.`);
     }
-    return [size, iconUrl];
+    return [size, isLegacySiteFavicon(iconUrl) ? fallback : iconUrl];
   }));
   return {
     ...DEFAULT_SITE_SETTINGS,

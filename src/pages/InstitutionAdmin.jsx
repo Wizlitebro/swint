@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { signOut } from 'firebase/auth';
 import { Link } from 'react-router-dom';
-import { BookOpen, Building2, ClipboardList, LayoutDashboard, Menu, MessageSquare, Repeat2, UserCheck, X } from 'lucide-react';
+import { BookOpen, Building2, ClipboardList, LayoutDashboard, Menu, MessageSquare, Percent, Repeat2, UserCheck, X } from 'lucide-react';
 import AcademicDoodleBackground from '../components/AcademicDoodleBackground.jsx';
 import { hasMultipleRoles, profileDisplayName, useAuth } from '../auth.jsx';
 import { auth } from '../firebase';
@@ -19,11 +19,13 @@ import { AmbientAudioDashboardStatus } from '../components/AmbientAudioControls.
 import PortalAccountDetails from '../components/PortalAccountDetails.jsx';
 import GeneralCourseRepInvites from '../components/GeneralCourseRepInvites';
 import { PortalNavigationLoader, usePortalNavigation } from '../components/PortalNavigation.jsx';
+import { InstitutionFeeRequest } from '../components/InstitutionFeePolicy.jsx';
 
 const TABS = [
   { label: 'Overview', icon: LayoutDashboard },
   { label: 'Academic directory', icon: BookOpen },
   { label: 'Lecturer approvals', icon: UserCheck },
+  { label: "Swint' fee", icon: Percent },
   { label: 'General Course Reps', icon: UserCheck },
   { label: 'Support Inbox', icon: MessageSquare },
 ];
@@ -185,6 +187,8 @@ export default function InstitutionAdmin() {
             <AcademicDirectory fixedSchoolId={profile?.school_id || ''} />
           ) : tab === 'Lecturer approvals' ? (
             <LecturerApprovals fixedSchoolId={profile?.school_id || ''} />
+          ) : tab === "Swint' fee" ? (
+            <InstitutionFeeRequest schoolId={profile?.school_id || ''} />
           ) : tab === 'General Course Reps' ? (
             <GeneralCourseRepInvites fixedSchoolId={profile?.school_id || ''} />
           ) : (

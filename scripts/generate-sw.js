@@ -16,15 +16,21 @@ async function getFiles(directory) {
 const files = (await getFiles(distDirectory))
   .filter((filePath) => path.basename(filePath) !== 'sw.js')
   .sort();
+const shellFiles = files.filter((filePath) => {
+  const relativePath = path.relative(distDirectory, filePath).split(path.sep).join('/');
+  return relativePath === 'index.html'
+    || relativePath === 'manifest.webmanifest'
+    || /^assets\/(?:index|react-vendor|firebase|supabase|icons)-[^/]+\.(?:js|css)$/.test(relativePath);
+});
 const hash = createHash('sha256');
 
-for (const filePath of files) {
+for (const filePath of shellFiles) {
   hash.update(path.relative(distDirectory, filePath));
   hash.update(await readFile(filePath));
 }
 
 const cacheVersion = hash.digest('hex').slice(0, 12);
-const precacheUrls = files.map((filePath) => `/${path.relative(distDirectory, filePath).split(path.sep).join('/')}`);
+const precacheUrls = shellFiles.map((filePath) => `/${path.relative(distDirectory, filePath).split(path.sep).join('/')}`);
 
 const serviceWorker = `
 importScripts('https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js');
@@ -102,62 +108,79 @@ self.addEventListener('activate', (event) => {
   })());
 });
 
-async function cacheImage(request) {
-  const cache = await caches.open(IMAGE_CACHE_NAME);
-  const cached = await cache.match(request) || await caches.match(request);
-  try {
-    const response = await fetch(request);
-    if (!response.ok && cached) return cached;
-    if (response.ok || response.type === 'opaque') {
-      try {
-        await cache.put(request, response.clone());
-        const keys = await cache.keys();
-        while (keys.length > 150) {
-          await cache.delete(keys.shift());
-        }
-      } catch (cacheError) {
-        console.warn('Could not cache this image for offline use:', cacheError);
-      }
-    }
-    return response;
-  } catch (error) {
-    if (cached) return cached;
-    throw error;
-  }
-}
-
 self.addEventListener('fetch', (event) => {
   const request = event.request;
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
   if (request.mode === 'navigate') {
-    event.respondWith(fetch(request)
-      .then((response) => {
+    const cachedShell = caches.match('/index.html');
+    const networkResponse = fetch(request)
+      .then(async (response) => {
         if (response.ok && url.origin === self.location.origin) {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', copy));
+          try {
+            const cache = await caches.open(CACHE_NAME);
+            await cache.put('/index.html', response.clone());
+          } catch (cacheError) {
+            console.warn('Could not refresh the cached app shell:', cacheError);
+          }
         }
         return response;
       })
-      .catch(async () => {
-        const cachedShell = await caches.match('/index.html');
-        return cachedShell || new Response('Swint is offline. Reconnect and try again.', {
+      .catch((error) => {
+        console.warn('Could not refresh the Swint app shell:', error);
+        return cachedShell.then((cached) => cached || new Response('Swint is offline. Reconnect and try again.', {
           status: 503,
           headers: { 'Content-Type': 'text/plain; charset=utf-8' },
-        });
-      }));
+        }));
+      });
+    event.waitUntil(networkResponse.then(() => undefined));
+    event.respondWith(cachedShell.then((cached) => {
+      if (!cached) return networkResponse;
+      const slowNetworkFallback = new Promise((resolve) => setTimeout(() => resolve(cached), 1000));
+      return Promise.race([networkResponse, slowNetworkFallback]);
+    }));
     return;
   }
 
   if (request.destination === 'image') {
-    event.respondWith(cacheImage(request));
+    const cachePromise = caches.open(IMAGE_CACHE_NAME);
+    const cachedImage = cachePromise.then((cache) => cache.match(request));
+    const networkResponse = fetch(request);
+    const update = Promise.all([cachePromise, networkResponse]).then(async ([cache, response]) => {
+      if (response.ok || response.type === 'opaque') {
+        try {
+          await cache.put(request, response.clone());
+          const keys = await cache.keys();
+          while (keys.length > 150) {
+            await cache.delete(keys.shift());
+          }
+        } catch (cacheError) {
+          console.warn('Could not cache this image for offline use:', cacheError);
+        }
+      }
+      return response;
+    });
+    event.waitUntil(update.then(() => undefined).catch((error) => {
+      console.warn('Could not refresh this image cache:', error);
+    }));
+    event.respondWith(cachedImage.then((cached) => cached || networkResponse));
     return;
   }
 
   if (url.origin === self.location.origin
       && (PRECACHE_URLS.includes(url.pathname) || url.pathname.startsWith('/assets/'))) {
-    event.respondWith(caches.match(request).then((cached) => cached || fetch(request)));
+    const cachePromise = caches.open(CACHE_NAME);
+    const cachedAsset = cachePromise.then((cache) => cache.match(request));
+    const networkResponse = fetch(request);
+    const update = Promise.all([cachePromise, networkResponse]).then(async ([cache, response]) => {
+      if (response.ok) await cache.put(request, response.clone());
+      return response;
+    });
+    event.waitUntil(update.then(() => undefined).catch((error) => {
+      console.warn('Could not cache this app asset:', error);
+    }));
+    event.respondWith(cachedAsset.then((cached) => cached || networkResponse));
   }
 });
 `;

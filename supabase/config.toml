@@ -29,6 +29,15 @@ verify_jwt = false
 [functions.admin-delete-account]
 verify_jwt = false
 
+[functions.create-super-admin-invite]
+verify_jwt = false
+
+[functions.super-admin-invitation-status]
+verify_jwt = false
+
+[functions.accept-super-admin-invite]
+verify_jwt = false
+
 [functions.site-manifest]
 verify_jwt = false
 
@@ -39,6 +48,12 @@ verify_jwt = false
 verify_jwt = false
 
 [functions.cleanup-incomplete-signups]
+verify_jwt = false
+
+[functions.applicant-identity-photo]
+verify_jwt = false
+
+[functions.cleanup-applicant-photos]
 verify_jwt = false
 
 [functions.ambient-loop]

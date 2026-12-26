@@ -8,7 +8,6 @@ Disallow: /dashboard
 Disallow: /onboarding
 Disallow: /pay/
 Disallow: /receipt/
-Disallow: /shared-receipt/
 Disallow: /verify
 
 Sitemap: https://swint-2027.web.app/sitemap.xml

@@ -227,11 +227,8 @@ function LecturerOverview({ profile, courses, items, itemStats, itemStatsLoading
       <div className="student-welcome-grid lecturer-welcome-grid">
         <section className="student-welcome-card lecturer-welcome-card">
           <div className="student-welcome-copy">
-            <span className="student-role-badge"><GraduationCap size={15} aria-hidden="true" />Lecturer workspace</span>
             <h1>Welcome back, {firstName}</h1>
-            <p>Your courses, payment items and collections at a glance.</p>
           </div>
-          <div className="student-welcome-art" aria-hidden="true"><BookOpen size={84} strokeWidth={1.2} /><GraduationCap size={46} strokeWidth={1.4} /></div>
         </section>
         <section className="student-balance-card" aria-label="Total amount collected">
           <span><NairaIcon />Total collected</span>
@@ -384,6 +381,7 @@ export function Student() {
   const [toPay, setToPay] = useState(null);
   const [repCourses, setRepCourses] = useState([]);
   const [paid, setPaid] = useState(null);
+  const [paymentAttempts, setPaymentAttempts] = useState(null);
   const [paying, setPaying] = useState(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const cancellationItemId = searchParams.get('pay_item');
@@ -398,16 +396,18 @@ export function Student() {
     setRefreshing(true);
     setDashboardError('');
     try {
-      const [itemsResult, repsResult, paymentsResult] = await Promise.all([
+      const [itemsResult, repsResult, paymentsResult, attemptsResult] = await Promise.all([
         sb.from('items').select(ITEM_COLS).eq('status', 'open').neq('created_by', profile.id).order('deadline', { nullsFirst: false }),
         sb.from('course_reps').select('course:courses(id,code,title,programme_id,cohort_id,programme:academic_programmes(name),cohort:academic_cohorts(name))').eq('student_id', profile.id),
         sb.from('payments').select('id,item_id,status,tx_code,total_kobo,paid_at,item:items(title,description,deadline,payee_name,programme:academic_programmes(name,department:departments(name,academic_unit:academic_units(name),school:schools(short_name,name))),cohort:academic_cohorts(name),course:courses(code,title,lecturer_name))').eq('payer_id', profile.id).eq('status', 'success').order('paid_at', { ascending: false }),
+        sb.from('payments').select('id,item_id,status,tx_code,total_kobo,paid_at,created_at,provider,provider_ref,item:items(title,description,deadline,payee_name,programme:academic_programmes(name,department:departments(name,academic_unit:academic_units(name),school:schools(short_name,name))),cohort:academic_cohorts(name),course:courses(code,title,lecturer_name))').eq('payer_id', profile.id).in('status', ['initiated', 'pending', 'failed', 'cancelled']).order('created_at', { ascending: false }).limit(25),
       ]);
-      const failedResult = [itemsResult, repsResult, paymentsResult].find((result) => result.error);
+      const failedResult = [itemsResult, repsResult, paymentsResult, attemptsResult].find((result) => result.error);
       if (failedResult) throw failedResult.error;
       setToPay(itemsResult.data || []);
       setRepCourses((repsResult.data || []).map((row) => row.course).filter(Boolean));
       setPaid(paymentsResult.data || []);
+      setPaymentAttempts(attemptsResult.data || []);
     } catch (loadError) {
       setDashboardError(`Could not refresh your dashboard: ${loadError.message}`);
     } finally {
@@ -427,14 +427,21 @@ export function Student() {
     if (!cancellationItemId || toPay === null) return;
     let active = true;
     const restorePaymentChoice = async () => {
+      let confirmed = false;
       if (cancellationRef) {
         try {
-          await fn('pay-status', { ref: cancellationRef });
+          const result = await fn('pay-status', { ref: cancellationRef });
+          confirmed = result?.status === 'success';
         } catch (statusError) {
           console.error('Could not clear a cancelled payment attempt:', statusError);
         }
       }
       if (!active) return;
+      if (confirmed) {
+        setSearchParams({}, { replace: true });
+        void load();
+        return;
+      }
       const item = toPay.find((row) => row.id === cancellationItemId);
       if (item) {
         setTab('Items');
@@ -444,7 +451,7 @@ export function Student() {
     };
     void restorePaymentChoice();
     return () => { active = false; };
-  }, [cancellationItemId, cancellationRef, setSearchParams, toPay]);
+  }, [cancellationItemId, cancellationRef, load, setSearchParams, toPay]);
   useEffect(() => {
     let active = true;
     if (!profile.school_id) {
@@ -558,11 +565,8 @@ export function Student() {
               <div className="student-welcome-grid">
                 <section className="student-welcome-card">
                   <div className="student-welcome-copy">
-                    <span className="student-role-badge"><GraduationCap size={15} aria-hidden="true" />Student portal</span>
                     <h1>Welcome back, {firstName}!</h1>
-                    <p>Stay on top of your course payments and receipts.</p>
                   </div>
-                  <div className="student-welcome-art" aria-hidden="true"><BookOpen size={84} strokeWidth={1.2} /><GraduationCap size={46} strokeWidth={1.4} /></div>
                 </section>
                 <section className="student-balance-card" aria-label="Outstanding payment balance">
                   <span><NairaIcon />Outstanding balance</span>
@@ -604,6 +608,12 @@ export function Student() {
                       </li>
                     ))}</ul>
                   )}
+                  {paymentAttempts?.length > 0 && (
+                    <div className="student-payment-attempts">
+                      <h3>Other payment attempts</h3>
+                      <PaymentList rows={paymentAttempts.slice(0, 4)} mode="attempts" empty="" />
+                    </div>
+                  )}
                 </section>
                 <section className="student-card student-institution-card">
                   <div className="student-card-heading"><div><span className="student-eyebrow">YOUR DETAILS</span><h2>Your institution</h2></div><Building2 size={20} aria-hidden="true" /></div>
@@ -635,7 +645,15 @@ export function Student() {
               {tab === 'Items' ? (
                 toPay === null ? <p role="status">Loading your items...</p> : <ItemList items={unpaidItems} paidIds={paidIds} onPay={setPaying} empty="Nothing to pay right now. Join your courses to see items published by your lecturers." />
               ) : tab === 'Receipts' ? (
-                paid === null ? <p role="status">Loading receipts...</p> : <PaymentList rows={paidRows} mode="paid" empty="No receipts yet. Once you pay for an item, your receipt and QR code appear here." />
+                paid === null ? <p role="status">Loading receipts...</p> : <>
+                  <PaymentList rows={paidRows} mode="paid" empty="No receipts yet. Once you pay for an item, your receipt and QR code appear here." />
+                  {paymentAttempts?.length > 0 && (
+                    <section className="student-payment-attempts">
+                      <h2>Other payment attempts</h2>
+                      <PaymentList rows={paymentAttempts} mode="attempts" empty="" />
+                    </section>
+                  )}
+                </>
               ) : tab === 'Courses' ? (
                 <CoursesTab onEnrollmentChanged={load} />
               ) : tab === 'Course Rep' ? (
@@ -743,10 +761,10 @@ function LecturerAccount() {
   return (
     <CaptureProtection label={displayName} className="lecturer-profile-protected">
     <div className="account-layout lecturer-account-layout">
-      {hasMultipleRoles(profile) && <Link className="btn btn-ghost" to="/role-select">Switch role</Link>}
+      {hasMultipleRoles(profile) && <Link className="btn btn-ghost lecturer-account-switch-role" to="/role-select">Switch role</Link>}
       <DisplayNameEditor />
       <NotificationSettings />
-      <AmbientAudioPreference />
+      <AmbientAudioPreference className="lecturer-ambient-preference" />
       <SoundEffectsPreference />
       <PasskeyManagement />
       <section className="panel lecturer-academic-card" aria-labelledby="lecturer-academic-profile-title">
@@ -762,7 +780,7 @@ function LecturerAccount() {
           <span className="lecturer-current-institution-icon"><Building2 size={18} aria-hidden="true" /></span>
           <span><small>Current institution</small><b>{currentInstitution}</b></span>
         </div>
-        <p className="note">Institution changes require a complaint through Support and Super Admin review.</p>
+        <p className="note">Your faculty and department identify your academic affiliation; they do not limit item audiences. When creating an item, you can choose any active cohort at this institution. Institution changes require a complaint through Support and Super Admin review.</p>
         <form className="stack lecturer-academic-form" onSubmit={saveAcademicProfile}>
           <label className="field lecturer-academic-field"><span>Faculty or school</span>
             <PillSelect className="input" value={academicUnitId} onChange={(event) => { setAcademicUnitId(event.target.value); setDepartmentId(''); }} disabled={!profile.school_id || units === null || units.length === 0} required>
@@ -933,7 +951,10 @@ export function Lecturer() {
   const [availableGateways, setAvailableGateways] = useState([]);
   const [selectedItem, setSelectedItem] = useState(null);
   const [programmes, setProgrammes] = useState(null);
+  const [programmesError, setProgrammesError] = useState('');
+  const [programmeReload, setProgrammeReload] = useState(0);
   const [cohorts, setCohorts] = useState(null);
+  const [cohortsError, setCohortsError] = useState('');
   const [f, setF] = useState({ code: '', title: '', programme_id: '', cohort_id: '' });
   const [err, setErr] = useState('');
   const [institution, setInstitution] = useState({ school: null, department: null });
@@ -959,7 +980,7 @@ export function Lecturer() {
       .then((data) => ({ data }))
       .catch((error) => ({ error }));
     const [c, r, i, pendingResult] = await Promise.all([
-      sb.from('courses').select('id,code,title,programme_id,cohort_id,programme:academic_programmes(name),cohort:academic_cohorts(name)')
+      sb.from('courses').select('id,code,title,programme_id,cohort_id,programme:academic_programmes(name,department:departments(name,academic_unit:academic_units(name))),cohort:academic_cohorts(name)')
         .eq('lecturer_id', profile.id).eq('school_id', profile.school_id).order('code'),
       sb.from('course_reps').select('course_id,student_id,student:profiles!course_reps_student_id_fkey(display_name,full_name,email)').eq('assigned_by', profile.id),
       sb.from('items').select(ITEM_COLS).eq('created_by', profile.id).order('created_at', { ascending: false }),
@@ -1068,29 +1089,47 @@ export function Lecturer() {
   useEffect(() => { if (profile.approved && tab === 'Course reps') load(); }, [profile.approved, tab, load]);
   useEffect(() => {
     let active = true;
-    if (!profile.department_id) { setProgrammes([]); return () => { active = false; }; }
+    setProgrammesError('');
+    setF((current) => ({ ...current, programme_id: '', cohort_id: '' }));
+    if (!profile.department_id) {
+      setProgrammes([]);
+      setCohorts([]);
+      return () => { active = false; };
+    }
     setProgrammes(null);
+    setCohorts([]);
     sb.from('academic_programmes').select('id,name').eq('department_id', profile.department_id).eq('active', true).order('name')
       .then(({ data, error }) => {
         if (!active) return;
         if (error) {
-          setErr(`Could not load programmes: ${error.message}`);
+          setProgrammesError(`Could not load programmes: ${error.message}`);
           setProgrammes([]);
         } else setProgrammes(sortAcademicProgression(data || []));
+      })
+      .catch((loadError) => {
+        if (!active) return;
+        setProgrammesError(`Could not load programmes: ${loadError.message}`);
+        setProgrammes([]);
       });
     return () => { active = false; };
-  }, [profile.department_id]);
+  }, [profile.department_id, programmeReload]);
   useEffect(() => {
     let active = true;
+    setCohortsError('');
     if (!f.programme_id) { setCohorts([]); return () => { active = false; }; }
     setCohorts(null);
     sb.from('academic_cohorts').select('id,name').eq('programme_id', f.programme_id).eq('active', true).order('name')
       .then(({ data, error }) => {
         if (!active) return;
         if (error) {
-          setErr(`Could not load classes or cohorts: ${error.message}`);
+          setCohortsError(`Could not load classes or cohorts: ${error.message}`);
           setCohorts([]);
         } else setCohorts(sortAcademicProgression(data || []));
+      })
+      .catch((loadError) => {
+        if (!active) return;
+        setCohortsError(`Could not load classes or cohorts: ${loadError.message}`);
+        setCohorts([]);
       });
     return () => { active = false; };
   }, [f.programme_id]);
@@ -1310,20 +1349,23 @@ export function Lecturer() {
                         : courses === null ? <p role="status">Loading…</p>
                           : tab === 'Courses' ? (
         <>
-          {programmes?.length === 0 && <p className="note">No programmes are listed under your department yet. Ask a Super Admin to add programmes and class/cohort entries in Academic directory.</p>}
+          {!profile.department_id && <p className="note">Set your faculty and department in Account to load the programmes available for your courses. <button type="button" className="student-inline-button" onClick={() => navigation.navigate('Account')}>Open Account</button></p>}
+          {profile.department_id && programmes?.length === 0 && !programmesError && <p className="note">No active programmes are listed under your department. Add or activate programmes in Academic directory. <button type="button" className="student-inline-button" onClick={() => navigation.navigate('Academic directory')}>Open Academic directory</button></p>}
           <form onSubmit={addCourse} className="inline-form lecturer-course-form">
             <input className="input" placeholder="Code, e.g. CSC 301" value={f.code} onChange={(e) => setF({ ...f, code: e.target.value })} required />
             <input className="input" placeholder="Course title" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} required />
             <PillSelect className="input lecturer-course-select" aria-label="Programme" value={f.programme_id} onChange={(e) => setF({ ...f, programme_id: e.target.value, cohort_id: '' })} disabled={programmes === null || !programmes?.length} required>
-              <option value="">{programmes === null ? 'Loading programmes...' : programmes.length ? 'Select programme' : 'No programmes listed'}</option>
+              <option value="">{!profile.department_id ? 'Set department in Account first' : programmes === null ? 'Loading programmes...' : programmes.length ? 'Select programme' : 'No programmes listed'}</option>
               {(programmes || []).map((programme) => <option key={programme.id} value={programme.id}>{programme.name}</option>)}
             </PillSelect>
             <PillSelect className="input lecturer-course-select" aria-label="Class or cohort" value={f.cohort_id} onChange={(e) => setF({ ...f, cohort_id: e.target.value })} disabled={!f.programme_id || cohorts === null || !cohorts?.length} required>
               <option value="">{!f.programme_id ? 'Choose a programme first' : cohorts === null ? 'Loading classes...' : cohorts.length ? 'Select class / cohort' : 'No classes listed'}</option>
               {(cohorts || []).map((cohort) => <option key={cohort.id} value={cohort.id}>{cohort.name}</option>)}
             </PillSelect>
-            <button className="btn btn-primary lecturer-add-course" disabled={programmes === null || !programmes?.length}>Add course</button>
+            <button className="btn btn-primary lecturer-add-course" disabled={!profile.department_id || programmes === null || !programmes?.length}>Add course</button>
           </form>
+          {programmesError && <p className="error" role="alert">{programmesError} <button type="button" className="student-inline-button" onClick={() => setProgrammeReload((current) => current + 1)}>Try again</button></p>}
+          {cohortsError && <p className="error" role="alert">{cohortsError}</p>}
           <p className="note">Each course targets one class/cohort. Existing payment items keep the cohort they were published for; remove the course rep before changing a course target.</p>
           {err && <p className="error" role="alert">{err}</p>}
           {courses.length === 0 ? <Empty>No courses yet. Add your first one above.</Empty> : (
@@ -1345,12 +1387,12 @@ export function Lecturer() {
             {repLoadError && <p className="error" role="alert">{repLoadError}</p>}
             <ul className="rows">{courses.map((c) => <RepRow key={c.id} course={c} rep={reps[c.id]} pending={pendingReps[c.id]} hasRepError={Boolean(repQueryError)} onChanged={load} />)}</ul>
           </>)) : (
-        selectedItem ? <ItemPaidStudents item={selectedItem} onBack={() => setSelectedItem(null)} /> : courses.length === 0 ? <Empty>Add a course first. Every item belongs to one of your courses.</Empty> : (
+        selectedItem ? <ItemPaidStudents item={selectedItem} onBack={() => setSelectedItem(null)} /> : (
           <div className="lecturer-items-section">
             <div className="lecturer-items-overview">
               <div className="lecturer-items-intro">
                 <span className="lecturer-items-intro-icon"><CreditCard size={22} aria-hidden="true" /></span>
-                <div><span className="student-eyebrow">COURSE COLLECTIONS</span><h2>Manage your items</h2><p>Publish course fees and materials, then follow payment activity in one place.</p></div>
+                <div><span className="student-eyebrow">COHORT COLLECTIONS</span><h2>Manage your items</h2><p>Publish items for a course or target a class/cohort anywhere in your institution.</p></div>
               </div>
               <div className="lecturer-items-stats" aria-label="Item summary">
                 <article><span><ReceiptText size={15} aria-hidden="true" />Published</span><b>{itemsError ? '—' : publishedItems.length}</b></article>
@@ -1361,14 +1403,14 @@ export function Lecturer() {
             <section className="lecturer-item-composer" aria-labelledby="lecturer-item-composer-title">
               <div className="lecturer-items-section-heading">
                 <span className="lecturer-items-section-icon"><ReceiptText size={18} aria-hidden="true" /></span>
-                <div><h2 id="lecturer-item-composer-title">Create an item</h2><p>Set the price, deadline, course, and payment options.</p></div>
+                <div><h2 id="lecturer-item-composer-title">Create an item</h2><p>Choose a course or select the faculty, department, programme, and cohort it is for.</p></div>
               </div>
-              <ItemForm key={courses.length} courses={courses} reps={reps} courseRequired onCreated={load} />
+              <ItemForm key={courses.length} courses={courses} reps={reps} onCreated={load} />
             </section>
             <section className="lecturer-published-items" aria-labelledby="lecturer-published-items-title">
               <div className="lecturer-items-section-heading">
                 <span className="lecturer-items-section-icon"><BookOpen size={18} aria-hidden="true" /></span>
-                <div><h2 id="lecturer-published-items-title">Your items</h2><p>Publish drafts, manage availability, and review collections from your courses.</p></div>
+                <div><h2 id="lecturer-published-items-title">Your items</h2><p>Publish drafts, manage availability, and review your cohort collections.</p></div>
                 <span className="lecturer-items-count">{itemsError ? '—' : items.length}</span>
               </div>
               {itemsError && <p className="error" role="alert">{itemsError}</p>}

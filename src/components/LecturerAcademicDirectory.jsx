@@ -3,10 +3,11 @@ import PillSelect from './PillSelect.jsx';
 import { useAuth } from '../auth.jsx';
 import { sb } from '../supabase';
 import ConfirmDialog from './ConfirmDialog.jsx';
-import { sortAcademicProgression } from '../lib/academicOrdering.js';
+import { sortAcademicProgression, STANDARD_POLYTECHNIC_COHORTS, STANDARD_UNIVERSITY_LEVELS } from '../lib/academicOrdering.js';
 
 export default function LecturerAcademicDirectory() {
   const { profile } = useAuth();
+  const [institutionType, setInstitutionType] = useState('');
   const [units, setUnits] = useState([]);
   const [unitId, setUnitId] = useState('');
   const [departments, setDepartments] = useState([]);
@@ -25,6 +26,22 @@ export default function LecturerAcademicDirectory() {
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [removeTarget, setRemoveTarget] = useState(null);
+  const isUniversity = institutionType === 'university';
+
+  useEffect(() => {
+    let active = true;
+    setInstitutionType('');
+    sb.from('schools').select('institution_type').eq('id', profile.school_id).single()
+      .then(({ data, error: loadError }) => {
+        if (!active) return;
+        if (loadError) setError(`Could not load institution type: ${loadError.message}`);
+        else setInstitutionType(data.institution_type);
+      })
+      .catch((loadError) => {
+        if (active) setError(`Could not load institution type: ${loadError.message}`);
+      });
+    return () => { active = false; };
+  }, [profile.school_id]);
 
   const loadUnits = useCallback(async () => {
     const { data, error: loadError } = await sb.from('academic_units')
@@ -67,12 +84,12 @@ export default function LecturerAcademicDirectory() {
   useEffect(() => { loadDepartments(); }, [loadDepartments]);
 
   const loadDepartmentalUnits = useCallback(async () => {
-    if (!departmentId) { setDepartmentalUnits([]); return; }
+    if (!departmentId || !isUniversity) { setDepartmentalUnits([]); return; }
     const { data, error: loadError } = await sb.from('departmental_units')
       .select('id,name,active').eq('department_id', departmentId).order('name');
     if (loadError) { setError(`Could not load departmental units: ${loadError.message}`); return; }
     setDepartmentalUnits(data || []);
-  }, [departmentId]);
+  }, [departmentId, isUniversity]);
 
   useEffect(() => { loadDepartmentalUnits(); }, [loadDepartmentalUnits]);
   useEffect(() => { loadProgrammes(); }, [loadProgrammes]);
@@ -88,8 +105,34 @@ export default function LecturerAcademicDirectory() {
     setMessage('');
     setBusy(true);
     try {
-      const { error: insertError } = await sb.from(table).insert(values);
-      if (insertError) throw insertError;
+      if (table === 'academic_programmes' && !institutionType) {
+        throw new Error('Institution type is still loading. Try again in a moment.');
+      }
+      if (table === 'departmental_units' && !isUniversity) {
+        throw new Error('Departmental units are only available for universities.');
+      }
+      let inserted;
+      if (table === 'academic_programmes') {
+        const { data, error: insertError } = await sb.from(table).insert(values).select('id').single();
+        if (insertError) throw insertError;
+        inserted = data;
+      } else {
+        const { error: insertError } = await sb.from(table).insert(values);
+        if (insertError) throw insertError;
+      }
+      if (table === 'academic_programmes') {
+        const cohorts = isUniversity ? STANDARD_UNIVERSITY_LEVELS : STANDARD_POLYTECHNIC_COHORTS;
+        const cohortType = isUniversity ? 'university levels' : 'polytechnic cohorts';
+        const { error: cohortError } = await sb.from('academic_cohorts').upsert(
+          cohorts.map((name) => ({ programme_id: inserted.id, name, active: true })),
+          { onConflict: 'programme_id,name' },
+        );
+        if (cohortError) {
+          await reload();
+          setError(`Programme added, but standard ${cohortType} could not be created: ${cohortError.message}`);
+          return;
+        }
+      }
       clear();
       setMessage(success);
       await reload();
@@ -213,24 +256,26 @@ export default function LecturerAcademicDirectory() {
         ))}</ul>
       </>}
       {selectedDepartment && <>
-        <h3>{selectedDepartment.name} departmental units</h3>
-        <form className="inline-form directory-entry-form" onSubmit={(event) => addEntry(
-          event,
-          'departmental_units',
-          { department_id: departmentId, name: departmentalUnitName.trim() },
-          () => setDepartmentalUnitName(''),
-          'Departmental unit added.',
-          loadDepartmentalUnits,
-        )}>
-          <input className="input" placeholder="Departmental unit name" value={departmentalUnitName} onChange={(event) => setDepartmentalUnitName(event.target.value)} required />
-          <button className="btn btn-primary" disabled={busy || !selectedDepartment.active || !selectedUnit?.active}>Add departmental unit</button>
-        </form>
-        <ul className="rows">{departmentalUnits.map((unit) => (
-          <li key={unit.id}>
-            <span>{unit.name}<small>{unit.active ? 'Active' : 'Inactive'}</small></span>
-            {entryActions('departmental_units', unit, loadDepartmentalUnits)}
-          </li>
-        ))}</ul>
+        {isUniversity && <>
+          <h3>{selectedDepartment.name} departmental units</h3>
+          <form className="inline-form directory-entry-form" onSubmit={(event) => addEntry(
+            event,
+            'departmental_units',
+            { department_id: departmentId, name: departmentalUnitName.trim() },
+            () => setDepartmentalUnitName(''),
+            'Departmental unit added.',
+            loadDepartmentalUnits,
+          )}>
+            <input className="input" placeholder="Departmental unit name" value={departmentalUnitName} onChange={(event) => setDepartmentalUnitName(event.target.value)} required />
+            <button className="btn btn-primary" disabled={busy || !selectedDepartment.active || !selectedUnit?.active}>Add departmental unit</button>
+          </form>
+          <ul className="rows">{departmentalUnits.map((unit) => (
+            <li key={unit.id}>
+              <span>{unit.name}<small>{unit.active ? 'Active' : 'Inactive'}</small></span>
+              {entryActions('departmental_units', unit, loadDepartmentalUnits)}
+            </li>
+          ))}</ul>
+        </>}
         <h3>{selectedDepartment.name} programmes</h3>
         <form className="inline-form directory-entry-form" onSubmit={(event) => addEntry(
           event,
@@ -260,7 +305,7 @@ export default function LecturerAcademicDirectory() {
           'Class or cohort added.',
           loadCohorts,
         )}>
-          <input className="input" placeholder="Class / cohort, e.g. ND II · 2026/27" value={cohortName} onChange={(event) => setCohortName(event.target.value)} required />
+          <input className="input" placeholder={isUniversity ? 'Class / cohort, e.g. 300 Level' : 'Class / cohort, e.g. ND II'} value={cohortName} onChange={(event) => setCohortName(event.target.value)} required />
           <button className="btn btn-primary" disabled={busy || !selectedProgramme.active || !selectedDepartment.active || !selectedUnit?.active}>Add class / cohort</button>
         </form>
         <ul className="rows">{cohorts.map((cohort) => (

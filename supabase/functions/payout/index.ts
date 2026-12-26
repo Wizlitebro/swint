@@ -125,7 +125,7 @@ Deno.serve(handler(async (req) => {
     business_name: me.full_name,
     settlement_bank: bankCode,
     account_number: accountNumber,
-    percentage_charge: 0,
+    percentage_charge: 0.9,
   }, existingSubaccount);
 
   const accountFingerprint = await hmacHex(env('SB_JWT_SECRET'), `${bankCode}:${accountNumber}`);

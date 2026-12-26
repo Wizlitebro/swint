@@ -8,6 +8,7 @@ export default function PayReturn() {
   const [searchParams] = useSearchParams();
   const ref = searchParams.get('ref');
   const transactionId = searchParams.get('transaction_id');
+  const terminalStatuses = ['success', 'failed', 'cancelled'];
   const [pay, setPay] = useState(null);
   const [waited, setWaited] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -58,10 +59,10 @@ export default function PayReturn() {
 
     const start = async () => {
       const initialStatus = await readRow();
-      if (stop || ['success', 'failed'].includes(initialStatus)) return;
+      if (stop || terminalStatuses.includes(initialStatus)) return;
 
       const afterFirstSync = await syncAndRead();
-      if (stop || ['success', 'failed'].includes(afterFirstSync)) return;
+      if (stop || terminalStatuses.includes(afterFirstSync)) return;
 
       let databaseChecks = 0;
       const poll = async () => {
@@ -69,7 +70,7 @@ export default function PayReturn() {
         databaseChecks += 1;
         setWaited(databaseChecks);
         const nextStatus = await readRow();
-        if (!stop && !['success', 'failed'].includes(nextStatus)) {
+        if (!stop && !terminalStatuses.includes(nextStatus)) {
           timer = setTimeout(poll, 1000);
         }
       };
@@ -131,10 +132,16 @@ export default function PayReturn() {
           <p className="sub">No money was taken or the payment link expired. You can start a fresh payment.</p>
           <Link className="btn btn-primary" to={pay?.item_id ? `/student?pay_item=${encodeURIComponent(pay.item_id)}&cancelled=1` : '/student'}>Back to items</Link>
         </>
+      ) : s === 'cancelled' ? (
+        <>
+          <h1 style={{ marginTop: '2rem' }}>Payment attempt cancelled</h1>
+          <p className="sub">This attempt was cancelled in Swint when you chose another payment method. If you completed the provider checkout and were charged, it may still confirm; contact support if that happens.</p>
+          <Link className="btn btn-primary" to={pay?.item_id ? `/student?pay_item=${encodeURIComponent(pay.item_id)}&ref=${encodeURIComponent(ref)}&cancelled=1` : '/student'}>Back to payment options</Link>
+        </>
       ) : (
         <>
           <h1 style={{ marginTop: '2rem' }}>Confirming with the bank</h1>
-          <p className="sub">Verifying your payment status with the gateway. Do not start another payment until this one is confirmed or marked failed.</p>
+          <p className="sub">Verifying your payment status with the gateway. You can choose another method; Swint will mark this open attempt as cancelled.</p>
           {statusError && <p className="error" role="alert">{statusError}</p>}
           {waited >= 6 && (
             <button className="btn btn-ghost" onClick={recheck} disabled={busy}>

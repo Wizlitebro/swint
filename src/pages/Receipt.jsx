@@ -127,7 +127,7 @@ async function qrWithLogo(value) {
   context.fillStyle = '#ffffff';
   context.fill();
 
-  const logoDrawSize = Math.floor(clearRadius * 1.38);
+  const logoDrawSize = Math.floor(clearRadius * 1.55);
   context.drawImage(
     logo,
     center - logoDrawSize / 2,
@@ -254,7 +254,7 @@ export default function Receipt({ shared = false }) {
       return () => { active = false; };
     }
     sb.from('payments')
-      .select('id,tx_code,status,total_kobo,amount_kobo,estimated_gateway_fee_kobo,payer_name,payer_identifier,paid_at,provider,item:items(title,image_urls,payee_name,programme:academic_programmes(name,department:departments(name,academic_unit:academic_units(name),school:schools(short_name,name))),cohort:academic_cohorts(name),course:courses(code,title,lecturer_name))')
+      .select('id,tx_code,status,total_kobo,amount_kobo,fee_kobo,swint_fee_displayed_kobo,vat_gross_up_kobo,split_commission_kobo,who_pays_swint_fee,estimated_gateway_fee_kobo,payer_name,payer_identifier,paid_at,provider,item:items(title,image_urls,payee_name,programme:academic_programmes(name,department:departments(name,academic_unit:academic_units(name),school:schools(short_name,name))),cohort:academic_cohorts(name),course:courses(code,title,lecturer_name))')
       .eq('id', id)
       .maybeSingle()
       .then(({ data, error }) => {
@@ -288,7 +288,7 @@ export default function Receipt({ shared = false }) {
       .channel(`receipt-live:${id}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'payments', filter: `id=eq.${id}` }, () => {
         sb.from('payments')
-          .select('id,tx_code,status,total_kobo,amount_kobo,estimated_gateway_fee_kobo,payer_name,payer_identifier,paid_at,provider,item:items(title,image_urls,payee_name,programme:academic_programmes(name,department:departments(name,academic_unit:academic_units(name),school:schools(short_name,name))),cohort:academic_cohorts(name),course:courses(code,title,lecturer_name))')
+          .select('id,tx_code,status,total_kobo,amount_kobo,fee_kobo,swint_fee_displayed_kobo,vat_gross_up_kobo,split_commission_kobo,who_pays_swint_fee,estimated_gateway_fee_kobo,payer_name,payer_identifier,paid_at,provider,item:items(title,image_urls,payee_name,programme:academic_programmes(name,department:departments(name,academic_unit:academic_units(name),school:schools(short_name,name))),cohort:academic_cohorts(name),course:courses(code,title,lecturer_name))')
           .eq('id', id)
           .maybeSingle()
           .then(({ data, error }) => {
@@ -491,7 +491,21 @@ export default function Receipt({ shared = false }) {
   );
   const itemImage = p.item?.image_urls?.[0];
   const payerProviderFee = Number(p.estimated_gateway_fee_kobo || 0);
-  const payerSwintFee = Math.max(0, Number(p.total_kobo || 0) - Number(p.amount_kobo || 0) - payerProviderFee);
+  const displayedSwintFee = Number(p.swint_fee_displayed_kobo ?? p.fee_kobo ?? 0);
+  const legacyPayerSwintFee = Math.min(
+    displayedSwintFee,
+    Math.max(0, Number(p.total_kobo || 0) - Number(p.amount_kobo || 0) - payerProviderFee),
+  );
+  const payerSwintFee = p.who_pays_swint_fee === 'payer'
+    ? displayedSwintFee
+    : p.who_pays_swint_fee === 'payee' ? 0 : legacyPayerSwintFee;
+  const payerVatGrossUp = p.who_pays_swint_fee === 'payer'
+    ? Number(p.vat_gross_up_kobo || 0)
+    : p.who_pays_swint_fee == null && p.provider === 'flutterwave' && payerSwintFee > 0
+      ? Math.max(0, Number(p.split_commission_kobo || 0) - displayedSwintFee)
+      : 0;
+  const flutterwaveCustomerFee = p.provider === 'flutterwave' ? payerProviderFee : 0;
+  const studentTotalKobo = Number(p.total_kobo || 0) + flutterwaveCustomerFee;
 
   return (
     <CaptureProtection label={p.payer_name || p.tx_code} className="receipt-capture-protected">
@@ -543,7 +557,7 @@ export default function Receipt({ shared = false }) {
                   <div className="item-title">{p.item?.title}</div>
                   <div className="item-subtitle">{p.item?.course ? `${p.item.course.code} · ${p.item.course.title}` : 'Campus dues payment'}</div>
                 </div>
-                <div className="item-amount" style={{ color: 'rgb(var(--receipt-amount-color))', WebkitTextFillColor: 'rgb(var(--receipt-amount-color))' }}>{naira(p.total_kobo)}</div>
+                <div className="item-amount" style={{ color: 'rgb(var(--receipt-amount-color))', WebkitTextFillColor: 'rgb(var(--receipt-amount-color))' }}>{naira(studentTotalKobo)}</div>
               </div>
 
               <div className="receipt-divider"></div>
@@ -559,9 +573,15 @@ export default function Receipt({ shared = false }) {
                     <span className="row-value currency">{naira(payerSwintFee)}</span>
                   </div>
                 )}
+                {payerVatGrossUp > 0 && (
+                  <div className="receipt-row">
+                    <span className="row-label">VAT gross-up</span>
+                    <span className="row-value currency">{naira(payerVatGrossUp)}</span>
+                  </div>
+                )}
                 {payerProviderFee > 0 && (
                   <div className="receipt-row">
-                    <span className="row-label">Estimated provider fee</span>
+                    <span className="row-label">{p.provider === 'flutterwave' ? 'Flutterwave gateway fee' : 'Estimated provider fee'}</span>
                     <span className="row-value currency">{naira(payerProviderFee)}</span>
                   </div>
                 )}
@@ -609,7 +629,7 @@ export default function Receipt({ shared = false }) {
 
               <div className="receipt-total-row">
                 <span className="total-label">Total paid</span>
-                <span className="total-amount" style={{ color: 'rgb(var(--receipt-amount-color))', WebkitTextFillColor: 'rgb(var(--receipt-amount-color))' }}>{naira(p.total_kobo)}</span>
+                <span className="total-amount" style={{ color: 'rgb(var(--receipt-amount-color))', WebkitTextFillColor: 'rgb(var(--receipt-amount-color))' }}>{naira(studentTotalKobo)}</span>
               </div>
 
               <div className="receipt-copy-section">

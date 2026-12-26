@@ -4,6 +4,7 @@ import { sb } from '../supabase';
 import { useAuth } from '../auth.jsx';
 import FilePicker from './FilePicker.jsx';
 import PaymentProviderLogo from './PaymentProviderLogo.jsx';
+import { sortAcademicProgression } from '../lib/academicOrdering.js';
 
 const TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
@@ -64,10 +65,23 @@ async function optimizeItemImage(file, { maxEdge = MAX_IMAGE_EDGE, quality = WEB
 }
 
 // courses are scoped to a programme and cohort; reps are keyed by course id.
-export default function ItemForm({ courses = [], reps = {}, courseRequired, onCreated }) {
+export default function ItemForm({ courses = [], reps = {}, courseRequired = false, onCreated }) {
   const { profile } = useAuth();
   const formRef = useRef(null);
-  const [f, setF] = useState({ ...blank, course_id: courseRequired ? courses[0]?.id || '' : '' });
+  const createBlankForm = () => ({
+    ...blank,
+    course_id: courseRequired ? courses[0]?.id || '' : '',
+    academic_unit_id: profile.academic_unit_id || '',
+    department_id: profile.department_id || '',
+    programme_id: '',
+    cohort_id: '',
+  });
+  const [f, setF] = useState(createBlankForm);
+  const [academicUnits, setAcademicUnits] = useState(null);
+  const [departments, setDepartments] = useState(null);
+  const [targetProgrammes, setTargetProgrammes] = useState(null);
+  const [targetCohorts, setTargetCohorts] = useState(null);
+  const [targetError, setTargetError] = useState('');
   const [paymentMethods, setPaymentMethods] = useState(null);
   const [feeSettings, setFeeSettings] = useState(null);
   const [paymentAccounts, setPaymentAccounts] = useState([]);
@@ -80,6 +94,9 @@ export default function ItemForm({ courses = [], reps = {}, courseRequired, onCr
   const [photoNotice, setPhotoNotice] = useState('');
   const set = (k) => (e) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
   const rep = reps[f.course_id];
+  const selectedCourse = courses.find((course) => course.id === f.course_id);
+  const targetProgrammeId = f.course_id ? selectedCourse?.programme_id : f.programme_id;
+  const targetCohortId = f.course_id ? selectedCourse?.cohort_id : f.cohort_id;
   const payeeId = f.payee === 'rep' && rep ? rep.student_id : profile.id;
   const configuredProviders = useMemo(() => paymentAccounts
     .filter((account) => (
@@ -122,6 +139,142 @@ export default function ItemForm({ courses = [], reps = {}, courseRequired, onCr
       setFeeSettings(feeResult.data.value);
     }).catch((loadError) => setErr(`Could not load payment settings: ${loadError.message}`));
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    setAcademicUnits(null);
+    setTargetError('');
+    if (!profile.school_id) {
+      setAcademicUnits([]);
+      setF((current) => ({ ...current, academic_unit_id: '', department_id: '', programme_id: '', cohort_id: '' }));
+      return () => { active = false; };
+    }
+    sb.from('academic_units').select('id,name').eq('school_id', profile.school_id).eq('active', true).order('name')
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) {
+          setTargetError(`Could not load faculties or schools: ${error.message}`);
+          setAcademicUnits([]);
+          return;
+        }
+        const rows = data || [];
+        setAcademicUnits(rows);
+        setF((current) => {
+          const unitId = rows.some((unit) => unit.id === current.academic_unit_id)
+            ? current.academic_unit_id
+            : rows.some((unit) => unit.id === profile.academic_unit_id) ? profile.academic_unit_id : '';
+          const departmentId = unitId === current.academic_unit_id
+            ? current.department_id
+            : unitId === profile.academic_unit_id ? profile.department_id || '' : '';
+          return { ...current, academic_unit_id: unitId, department_id: departmentId, programme_id: '', cohort_id: '' };
+        });
+      })
+      .catch((loadError) => {
+        if (active) {
+          setTargetError(`Could not load faculties or schools: ${loadError.message}`);
+          setAcademicUnits([]);
+        }
+      });
+    return () => { active = false; };
+  }, [profile.academic_unit_id, profile.school_id, profile.department_id]);
+
+  useEffect(() => {
+    let active = true;
+    if (!f.academic_unit_id) {
+      setDepartments([]);
+      return () => { active = false; };
+    }
+    setDepartments(null);
+    sb.from('departments').select('id,name').eq('academic_unit_id', f.academic_unit_id).eq('active', true).order('name')
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) {
+          setTargetError(`Could not load departments: ${error.message}`);
+          setDepartments([]);
+          return;
+        }
+        const rows = data || [];
+        setDepartments(rows);
+        setF((current) => {
+          const departmentId = rows.some((department) => department.id === current.department_id)
+            ? current.department_id
+            : f.academic_unit_id === profile.academic_unit_id && rows.some((department) => department.id === profile.department_id)
+              ? profile.department_id
+              : '';
+          return { ...current, department_id: departmentId, programme_id: '', cohort_id: '' };
+        });
+      })
+      .catch((loadError) => {
+        if (active) {
+          setTargetError(`Could not load departments: ${loadError.message}`);
+          setDepartments([]);
+        }
+      });
+    return () => { active = false; };
+  }, [f.academic_unit_id, profile.academic_unit_id, profile.department_id]);
+
+  useEffect(() => {
+    let active = true;
+    if (!f.department_id) {
+      setTargetProgrammes([]);
+      return () => { active = false; };
+    }
+    setTargetProgrammes(null);
+    sb.from('academic_programmes').select('id,name').eq('department_id', f.department_id).eq('active', true).order('name')
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) {
+          setTargetError(`Could not load programmes: ${error.message}`);
+          setTargetProgrammes([]);
+          return;
+        }
+        const rows = sortAcademicProgression(data || []);
+        setTargetProgrammes(rows);
+        setF((current) => ({
+          ...current,
+          programme_id: rows.some((programme) => programme.id === current.programme_id) ? current.programme_id : '',
+          cohort_id: '',
+        }));
+      })
+      .catch((loadError) => {
+        if (active) {
+          setTargetError(`Could not load programmes: ${loadError.message}`);
+          setTargetProgrammes([]);
+        }
+      });
+    return () => { active = false; };
+  }, [f.department_id]);
+
+  useEffect(() => {
+    let active = true;
+    if (!f.programme_id) {
+      setTargetCohorts([]);
+      return () => { active = false; };
+    }
+    setTargetCohorts(null);
+    sb.from('academic_cohorts').select('id,name').eq('programme_id', f.programme_id).eq('active', true).order('name')
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) {
+          setTargetError(`Could not load classes or cohorts: ${error.message}`);
+          setTargetCohorts([]);
+          return;
+        }
+        const rows = sortAcademicProgression(data || []);
+        setTargetCohorts(rows);
+        setF((current) => ({
+          ...current,
+          cohort_id: rows.some((cohort) => cohort.id === current.cohort_id) ? current.cohort_id : '',
+        }));
+      })
+      .catch((loadError) => {
+        if (active) {
+          setTargetError(`Could not load classes or cohorts: ${loadError.message}`);
+          setTargetCohorts([]);
+        }
+      });
+    return () => { active = false; };
+  }, [f.programme_id]);
 
   useEffect(() => {
     const available = configuredProviders.map((account) => account.gateway);
@@ -186,6 +339,12 @@ export default function ItemForm({ courses = [], reps = {}, courseRequired, onCr
     const acceptedProviders = selectedProviders.filter((gateway) => configuredProviders.some((account) => account.gateway === gateway));
     if (mode === 'published' && !acceptedProviders.length) return setErr('Connect at least one enabled payment option before publishing.');
     if (courseRequired && !f.course_id) return setErr('Choose a course.');
+    if (f.course_id && (!selectedCourse?.programme_id || !selectedCourse?.cohort_id)) {
+      return setErr('The selected course has no active programme or class/cohort target.');
+    }
+    if (!f.course_id && (!f.academic_unit_id || !f.department_id || !f.programme_id || !f.cohort_id)) {
+      return setErr('Choose the faculty or school, department, programme, and class/cohort for this item.');
+    }
     setBusy(true);
     try {
       const urls = [];
@@ -198,6 +357,8 @@ export default function ItemForm({ courses = [], reps = {}, courseRequired, onCr
       const { error } = await sb.from('items').insert({
         school_id: profile.school_id, created_by: profile.id,
         course_id: f.course_id || null,
+        programme_id: targetProgrammeId,
+        cohort_id: targetCohortId,
         payee_id: payeeId,
         title: f.title.trim(), description: f.description.trim() || null, image_urls: urls,
         amount_kobo: kobo, deadline: f.deadline ? new Date(f.deadline).toISOString() : null,
@@ -208,15 +369,15 @@ export default function ItemForm({ courses = [], reps = {}, courseRequired, onCr
         status: mode === 'draft' ? 'closed' : 'open',
         is_draft: mode === 'draft',
       });
-      if (error) throw new Error('Could not save the item. Check the details and try again.');
-      setF({ ...blank, course_id: f.course_id });
+      if (error) throw new Error(`Could not save the item: ${error.message}`);
+      setF({ ...createBlankForm(), course_id: f.course_id, academic_unit_id: f.academic_unit_id, department_id: f.department_id, programme_id: f.programme_id, cohort_id: f.cohort_id });
       setFiles([]); setPhotoNotice(''); formRef.current?.reset(); onCreated?.();
       setErr(mode === 'draft' ? 'Draft saved. Only you can see it until you publish it.' : '');
     } catch (x) { setErr(x.message); } finally { setBusy(false); }
   };
 
   const resetForm = () => {
-    setF({ ...blank, course_id: courseRequired ? courses[0]?.id || '' : '' });
+    setF(createBlankForm());
     setSelectedProviders(configuredProviders.map((account) => account.gateway));
     setPreferredGateway(configuredProviders[0]?.gateway || '');
     setFiles([]);
@@ -232,11 +393,80 @@ export default function ItemForm({ courses = [], reps = {}, courseRequired, onCr
       <label className="field"><span>Pay before</span><input className="input deadline" type="datetime-local" value={f.deadline} onChange={set('deadline')} /></label>
       {courses.length > 0 && (
         <label className="field"><span>Course{courseRequired ? '' : ' (optional)'}</span>
-          <PillSelect className="input" title={courses.find((c) => c.id === f.course_id)?.title || 'Select course'} value={f.course_id} onChange={(e) => setF({ ...f, course_id: e.target.value, payee: 'me' })} required={courseRequired}>
-            {!courseRequired && <option value="">Not for a course</option>}
-            {courses.map((c) => <option key={c.id} value={c.id}>{c.code}: {c.title} · {c.programme?.name} · {c.cohort?.name}</option>)}
+          <PillSelect className="input" title={selectedCourse?.title || 'Select course'} value={f.course_id} onChange={(event) => {
+            setTargetError('');
+            setF((current) => ({
+              ...current,
+              course_id: event.target.value,
+              payee: 'me',
+              programme_id: '',
+              cohort_id: '',
+            }));
+          }} required={courseRequired}>
+            {!courseRequired && <option value="">Not linked to a course</option>}
+            {courses.map((course) => <option key={course.id} value={course.id}>{course.code}: {course.title} · {course.programme?.name} · {course.cohort?.name}</option>)}
           </PillSelect></label>)}
-      {courseRequired && (
+      {f.course_id ? (
+        <p className="field wide note">
+          This item targets {[
+            selectedCourse?.programme?.department?.academic_unit?.name,
+            selectedCourse?.programme?.department?.name,
+            selectedCourse?.programme?.name,
+            selectedCourse?.cohort?.name,
+          ].filter(Boolean).join(' · ')} through the selected course.
+        </p>
+      ) : (
+        <section className="wide payment-options-card" aria-labelledby="item-audience-title">
+          <h3 id="item-audience-title">Who should see this item?</h3>
+          <p>Select one active class or cohort at your institution. To target another cohort, create a separate item.</p>
+          <div className="form-grid">
+            <label className="field"><span>Faculty or school</span>
+              <PillSelect className="input" value={f.academic_unit_id} onChange={(event) => {
+                setTargetError('');
+                setF((current) => ({
+                  ...current,
+                  academic_unit_id: event.target.value,
+                  department_id: '',
+                  programme_id: '',
+                  cohort_id: '',
+                }));
+              }} disabled={academicUnits === null || !academicUnits.length} required>
+                <option value="">{academicUnits === null ? 'Loading faculties...' : academicUnits.length ? 'Select faculty or school' : 'No active faculties or schools'}</option>
+                {(academicUnits || []).map((unit) => <option key={unit.id} value={unit.id}>{unit.name}</option>)}
+              </PillSelect>
+            </label>
+            <label className="field"><span>Department</span>
+              <PillSelect className="input" value={f.department_id} onChange={(event) => {
+                setTargetError('');
+                setF((current) => ({ ...current, department_id: event.target.value, programme_id: '', cohort_id: '' }));
+              }} disabled={!f.academic_unit_id || departments === null || !departments.length} required>
+                <option value="">{!f.academic_unit_id ? 'Choose a faculty first' : departments === null ? 'Loading departments...' : departments.length ? 'Select department' : 'No active departments'}</option>
+                {(departments || []).map((department) => <option key={department.id} value={department.id}>{department.name}</option>)}
+              </PillSelect>
+            </label>
+            <label className="field"><span>Programme</span>
+              <PillSelect className="input" value={f.programme_id} onChange={(event) => {
+                setTargetError('');
+                setF((current) => ({ ...current, programme_id: event.target.value, cohort_id: '' }));
+              }} disabled={!f.department_id || targetProgrammes === null || !targetProgrammes.length} required>
+                <option value="">{!f.department_id ? 'Choose a department first' : targetProgrammes === null ? 'Loading programmes...' : targetProgrammes.length ? 'Select programme' : 'No active programmes'}</option>
+                {(targetProgrammes || []).map((programme) => <option key={programme.id} value={programme.id}>{programme.name}</option>)}
+              </PillSelect>
+            </label>
+            <label className="field"><span>Class or cohort</span>
+              <PillSelect className="input" value={f.cohort_id} onChange={(event) => {
+                setTargetError('');
+                setF((current) => ({ ...current, cohort_id: event.target.value }));
+              }} disabled={!f.programme_id || targetCohorts === null || !targetCohorts.length} required>
+                <option value="">{!f.programme_id ? 'Choose a programme first' : targetCohorts === null ? 'Loading classes...' : targetCohorts.length ? 'Select class or cohort' : 'No active classes or cohorts'}</option>
+                {(targetCohorts || []).map((cohort) => <option key={cohort.id} value={cohort.id}>{cohort.name}</option>)}
+              </PillSelect>
+            </label>
+          </div>
+          {targetError && <p className="error" role="alert">{targetError}</p>}
+        </section>
+      )}
+      {f.course_id && (
         <label className="field"><span>Money goes to</span>
           <PillSelect className="input" value={f.payee} onChange={set('payee')}>
             <option value="me">Me</option>

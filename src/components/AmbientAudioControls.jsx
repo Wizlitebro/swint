@@ -49,7 +49,7 @@ export function AmbientAudioDashboardStatus() {
   );
 }
 
-export function AmbientAudioPreference() {
+export function AmbientAudioPreference({ className = '' }) {
   const { available, enabled, error, setEnabled, startPlayback } = useAmbientAudio();
   if (!available) return null;
   const Icon = enabled ? Volume2 : VolumeX;
@@ -62,7 +62,7 @@ export function AmbientAudioPreference() {
   };
 
   return (
-    <section className="ambient-audio-preference" aria-labelledby="ambient-audio-preference-title">
+    <section className={`ambient-audio-preference${className ? ` ${className}` : ''}`} aria-labelledby="ambient-audio-preference-title">
       <div>
         <p className="eyebrow">SOUND</p>
         <h2 id="ambient-audio-preference-title">Ambient sound</h2>

@@ -6,7 +6,7 @@ import { DEFAULT_AMBIENT_AUDIO_VOLUME, MAX_AMBIENT_AUDIO_VOLUME, useSiteSettings
 
 const PREFERENCE_KEY = 'swint:ambient-audio-enabled';
 const PUBLIC_AUDIO_ROUTES = new Set(['/','/login','/signup','/verify-email','/forgot-password']);
-const DASHBOARD_ROUTES = ['/student','/lecturer','/admin','/institution-admin','/general-course-rep','/personal-account'];
+const DASHBOARD_ROUTES = ['/student','/lecturer','/admin','/institution-admin','/general-course-rep','/staff-access'];
 const AmbientAudioContext = createContext(null);
 
 function readPreference() {

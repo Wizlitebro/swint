@@ -333,11 +333,15 @@ export default function Received({ items = [] }) {
       <Payout />
       <section className="lecturer-received-section" aria-labelledby="lecturer-received-heading">
         <h2 id="lecturer-received-heading">Payments received</h2>
+        <aside className="note flutterwave-settlement-note">
+          <strong>Paystack and Flutterwave settlement timing</strong>
+          <p>Swint shows Paid when Paystack or Flutterwave confirms a payment. Local subaccount settlements are generally expected the next Nigerian business day (T+1); weekends and public holidays move the estimate to the next business day. Check each payment’s expected date below and your provider dashboard for the actual settlement status.</p>
+        </aside>
         <div className="roster-toolbar payment-toolbar">
           <input className="input" type="search" placeholder="Search student, identifier or transaction" aria-label="Search payments" value={query} onChange={(event) => setQuery(event.target.value)} />
           <PillSelect className="input" aria-label="Filter payments by status" value={status} onChange={(event) => setStatus(event.target.value)}>
             <option value="all">All statuses</option>
-            {['success', 'pending', 'initiated', 'failed'].map((value) => <option key={value} value={value}>{value[0].toUpperCase() + value.slice(1)}</option>)}
+            {['success', 'pending', 'initiated', 'failed', 'cancelled'].map((value) => <option key={value} value={value}>{value[0].toUpperCase() + value.slice(1)}</option>)}
           </PillSelect>
           <PillSelect className="input" aria-label="Filter payments by item" value={itemId} onChange={(event) => setItemId(event.target.value)}>
             <option value="all">All items</option>

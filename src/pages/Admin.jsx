@@ -8,6 +8,7 @@ import { CollectionBars } from '../components/Charts.jsx';
 import { DEFAULT_AMBIENT_AUDIO_VOLUME, DEFAULT_SITE_SETTINGS, MAX_AMBIENT_AUDIO_VOLUME, THEMES, useSiteSettings } from '../siteSettings.jsx';
 import FilePicker from '../components/FilePicker.jsx';
 import InstitutionAdminInvites from '../components/InstitutionAdminInvites.jsx';
+import SuperAdminInvites from '../components/SuperAdminInvites.jsx';
 import GeneralCourseRepInvites from '../components/GeneralCourseRepInvites';
 import SupportInbox from '../components/SupportInbox.jsx';
 import AdminChats from '../components/AdminChats.jsx';
@@ -24,9 +25,10 @@ import NairaIcon from '../components/NairaIcon.jsx';
 import PortalAccountFooter from '../components/PortalAccountFooter.jsx';
 import { AmbientAudioDashboardStatus } from '../components/AmbientAudioControls.jsx';
 import PortalAccountDetails from '../components/PortalAccountDetails.jsx';
+import { InstitutionFeeReviewCard } from '../components/InstitutionFeePolicy.jsx';
 import SuperAdminQrGenerator from '../components/SuperAdminQrGenerator.jsx';
 import ConfirmDialog, { useConfirmDialog } from '../components/ConfirmDialog.jsx';
-import { sortAcademicProgression } from '../lib/academicOrdering.js';
+import { sortAcademicProgression, STANDARD_POLYTECHNIC_COHORTS, STANDARD_UNIVERSITY_LEVELS } from '../lib/academicOrdering.js';
 import {
   Activity, Archive, ArrowLeft, ArrowRight, BarChart3, Bell, BookOpen, Building2, CalendarDays,
   CheckCircle2, Clock3, CreditCard, Download, ExternalLink, Landmark,
@@ -38,6 +40,15 @@ const rpc = async (name, args) => { const { data, error } = await sb.rpc(name, a
 const when = (t) => (t ? new Date(t).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' }) : '');
 const Empty = ({ children }) => <p className="empty">{children}</p>;
 const Table = ({ head, children, className = '' }) => (<div className={`tablewrap ${className}`}><table><thead><tr>{head.map((h) => <th key={h}>{h}</th>)}</tr></thead><tbody>{children}</tbody></table></div>);
+
+async function attachSchoolsToProfiles(profiles) {
+  const schoolIds = [...new Set(profiles.map((profile) => profile.school_id).filter(Boolean))];
+  if (!schoolIds.length) return profiles.map((profile) => ({ ...profile, school: null }));
+  const { data: schools, error } = await sb.from('schools').select('id,short_name,name').in('id', schoolIds);
+  if (error) throw error;
+  const schoolById = new Map((schools || []).map((school) => [school.id, school]));
+  return profiles.map((profile) => ({ ...profile, school: schoolById.get(profile.school_id) || null }));
+}
 
 async function countPayments(statuses, schoolId) {
   let query = sb.from('payments').select('id', { count: 'exact', head: true }).in('status', statuses);
@@ -464,25 +475,37 @@ function AnalyticsGroup({ title, rows }) {
 }
 
 function Schools() {
-  const blank = { name: '', short_name: '', state: '' };
+  const blank = { name: '', short_name: '', state: '', institution_type: 'university' };
   const [rows, setRows] = useState(null); const [f, setF] = useState(blank);
   const [err, setErr] = useState(''); const [message, setMessage] = useState('');
   const [deletingId, setDeletingId] = useState('');
   const { confirm, dialog: confirmationDialog } = useConfirmDialog();
   const load = useCallback(async () => {
     const data = await rpc('admin_schools_stats');
+    const { data: schoolTypes, error: typesError } = await sb.from('schools')
+      .select('id,institution_type').is('deleted_at', null);
+    if (typesError) throw typesError;
     const { data: landingRows } = await sb.from('schools')
       .select('id,landing_featured,landing_logo_url,landing_logo_alt,landing_sort_order')
       .is('deleted_at', null);
     const landingById = Object.fromEntries((landingRows || []).map((school) => [school.id, school]));
-    const merged = (data || []).map((school) => ({ ...school, ...(landingById[school.id] || {}) }));
+    const typeById = Object.fromEntries((schoolTypes || []).map((school) => [school.id, school.institution_type]));
+    const merged = (data || []).map((school) => ({
+      ...school,
+      institution_type: typeById[school.id],
+      ...(landingById[school.id] || {}),
+    }));
     setRows(merged);
   }, []);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    load().catch((loadError) => setErr(`Could not load institutions: ${loadError.message}`));
+  }, [load]);
   useEffect(() => {
     const channel = sb
       .channel('admin-payments-live')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'payments' }, () => load())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'payments' }, () => {
+        load().catch((loadError) => setErr(`Could not refresh institutions: ${loadError.message}`));
+      })
       .subscribe();
     return () => { sb.removeChannel(channel); };
   }, [load]);
@@ -493,6 +516,7 @@ function Schools() {
         name: f.name.trim(),
         short_name: f.short_name.trim().toUpperCase(),
         state: f.state.trim() || null,
+        institution_type: f.institution_type,
       });
       if (error) throw error;
       setF(blank);
@@ -537,13 +561,17 @@ function Schools() {
           <input className="input" placeholder="Institution name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} required />
           <input className="input" placeholder="Short name, e.g. UNIZIK" value={f.short_name} onChange={(e) => setF({ ...f, short_name: e.target.value })} required />
           <input className="input" placeholder="State" value={f.state} onChange={(e) => setF({ ...f, state: e.target.value })} />
+          <PillSelect className="input" aria-label="Institution type" value={f.institution_type} onChange={(e) => setF({ ...f, institution_type: e.target.value })}>
+            <option value="university">University</option>
+            <option value="polytechnic">Polytechnic</option>
+          </PillSelect>
           <button className="btn btn-primary">Add institution</button>
         </div>
       </form>
       {err && <p className="error" role="alert">{err}</p>}
       {message && <p className="ok" role="status">{message}</p>}
-      {!rows ? <p>Loading...</p> : <Table className="admin-schools-table" head={['Institution', 'Students', 'Lecturers', 'Payers', 'Payments', 'Collected', 'Open for signup', '']}>
-        {rows.map((s) => (<tr key={s.id}><td><b>{s.short_name}</b><br /><small>{s.name}</small></td><td>{s.students}</td><td>{s.lecturers}</td><td>{s.payers}</td><td>{s.payments}</td><td className="currency">{naira(s.volume_kobo)}</td>
+      {!rows ? <p>Loading...</p> : <Table className="admin-schools-table" head={['Institution', 'Type', 'Students', 'Lecturers', 'Payers', 'Payments', 'Collected', 'Open for signup', '']}>
+        {rows.map((s) => (<tr key={s.id}><td><b>{s.short_name}</b><br /><small>{s.name}</small></td><td>{s.institution_type === 'polytechnic' ? 'Polytechnic' : 'University'}</td><td>{s.students}</td><td>{s.lecturers}</td><td>{s.payers}</td><td>{s.payments}</td><td className="currency">{naira(s.volume_kobo)}</td>
           <td><button className={'btn btn-sm ' + (s.active ? 'btn-primary' : 'btn-ghost')} onClick={() => toggle(s)}>{s.active ? 'Open' : 'Closed'}</button></td>
           <td><button className="btn btn-ghost btn-sm danger-button" disabled={deletingId === s.id} onClick={() => deleteInstitution(s)}>{deletingId === s.id ? 'Deleting...' : 'Delete'}</button></td></tr>))}
       </Table>}
@@ -554,18 +582,27 @@ function Schools() {
 
 function InstitutionBranding() {
   const [rows, setRows] = useState(null);
+  const [feeRequests, setFeeRequests] = useState({});
   const [edits, setEdits] = useState({});
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
   const load = useCallback(async () => {
-    const { data, error: loadError } = await sb.from('schools')
-      .select('id,name,short_name,landing_featured,landing_logo_url,landing_logo_alt,landing_sort_order,landing_logo_source,landing_logo_path')
-      .eq('active', true)
-      .order('name');
-    if (loadError) { setError(`Could not load institution branding: ${loadError.message}`); return; }
-    setRows(data || []);
-    setEdits(Object.fromEntries((data || []).map((school) => [school.id, {
+    const [schoolsResult, feesResult] = await Promise.all([
+      sb.from('schools')
+        .select('id,name,short_name,landing_featured,landing_logo_url,landing_logo_alt,landing_sort_order,landing_logo_source,landing_logo_path')
+        .eq('active', true)
+        .order('name'),
+      sb.from('institution_fee_requests').select('*'),
+    ]);
+    if (schoolsResult.error || feesResult.error) {
+      setError(`Could not load institution branding and fee requests: ${(schoolsResult.error || feesResult.error).message}`);
+      return;
+    }
+    const data = schoolsResult.data || [];
+    setRows(data);
+    setFeeRequests(Object.fromEntries((feesResult.data || []).map((request) => [request.school_id, request])));
+    setEdits(Object.fromEntries(data.map((school) => [school.id, {
       landingFeatured: Boolean(school.landing_featured),
       landingLogoSource: school.landing_logo_source || 'code',
       landingLogoUrl: school.landing_logo_url || '',
@@ -637,6 +674,11 @@ function InstitutionBranding() {
                   <label className="field"><span>Ticker order</span><input className="input" type="number" min="0" step="1" placeholder="e.g. 1" value={edit.landingSortOrder} onChange={(event) => setEdits({ ...edits, [school.id]: { ...edit, landingSortOrder: event.target.value } })} /></label>
                 </div>
                 <button className="btn btn-primary" type="button" onClick={() => save(school)}>Save landing settings</button>
+                <InstitutionFeeReviewCard
+                  schoolName={school.name}
+                  request={feeRequests[school.id] || null}
+                  onReviewed={load}
+                />
               </section>
             );
           })}
@@ -667,10 +709,12 @@ export function AcademicDirectory({ fixedSchoolId = '', allowCohortDelete = fals
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [cohortDeleteTarget, setCohortDeleteTarget] = useState(null);
+  const selectedSchool = schools.find((school) => school.id === schoolId);
+  const isUniversity = selectedSchool?.institution_type === 'university';
 
   useEffect(() => {
     let active = true;
-    let query = sb.from('schools').select('id,name,short_name').eq('active', true).order('name');
+    let query = sb.from('schools').select('id,name,short_name,institution_type').eq('active', true).order('name');
     if (fixedSchoolId) query = query.eq('id', fixedSchoolId);
     query
       .then(({ data, error: loadError }) => {
@@ -724,7 +768,11 @@ export function AcademicDirectory({ fixedSchoolId = '', allowCohortDelete = fals
   useEffect(() => { loadDepartments(); }, [loadDepartments]);
 
   const loadDepartmentalUnits = useCallback(async () => {
-    if (!departmentId) { setDepartmentalUnits([]); return; }
+    if (!departmentId || !isUniversity) {
+      setDepartmentalUnits([]);
+      setSelectedDepartmentalUnitId('');
+      return;
+    }
     setDepartmentalUnits(null);
     const { data, error: loadError } = await sb.from('departmental_units')
       .select('id,name,active').eq('department_id', departmentId).order('name');
@@ -736,7 +784,7 @@ export function AcademicDirectory({ fixedSchoolId = '', allowCohortDelete = fals
       setDepartmentalUnits(rows);
       setSelectedDepartmentalUnitId((current) => rows.some((row) => row.id === current) ? current : rows[0]?.id || '');
     }
-  }, [departmentId]);
+  }, [departmentId, isUniversity]);
 
   useEffect(() => { loadDepartmentalUnits(); }, [loadDepartmentalUnits]);
 
@@ -753,11 +801,11 @@ export function AcademicDirectory({ fixedSchoolId = '', allowCohortDelete = fals
     }
     const rows = sortAcademicProgression(data || []);
     setProgrammes(rows);
-    const visibleRows = selectedDepartmentalUnitId
+    const visibleRows = isUniversity && selectedDepartmentalUnitId
       ? rows.filter((row) => row.departmental_unit_id === selectedDepartmentalUnitId)
       : rows.filter((row) => !row.departmental_unit_id);
     setProgrammeId((current) => visibleRows.some((row) => row.id === current) ? current : visibleRows[0]?.id || '');
-  }, [departmentId, selectedDepartmentalUnitId]);
+  }, [departmentId, isUniversity, selectedDepartmentalUnitId]);
 
   useEffect(() => { loadProgrammes(); }, [loadProgrammes]);
 
@@ -828,6 +876,7 @@ export function AcademicDirectory({ fixedSchoolId = '', allowCohortDelete = fals
     setMessage('');
     setBusy(true);
     try {
+      if (!isUniversity) throw new Error('Departmental units are only available for universities.');
       const { error: insertError } = await sb.from('departmental_units').insert({
         department_id: departmentId,
         name: departmentalUnitName.trim(),
@@ -851,16 +900,28 @@ export function AcademicDirectory({ fixedSchoolId = '', allowCohortDelete = fals
     setMessage('');
     setBusy(true);
     try {
-      const { error: insertError } = await sb.from('academic_programmes').insert({
+      if (!selectedSchool) throw new Error('Select an institution before adding a programme.');
+      const { data: createdProgramme, error: insertError } = await sb.from('academic_programmes').insert({
         department_id: departmentId,
-        departmental_unit_id: selectedDepartmentalUnitId || null,
+        departmental_unit_id: isUniversity ? selectedDepartmentalUnitId || null : null,
         name: programmeName.trim(),
-      });
+      }).select('id').single();
       if (insertError) throw insertError;
       setProgrammeName('');
+      const standardCohorts = isUniversity ? STANDARD_UNIVERSITY_LEVELS : STANDARD_POLYTECHNIC_COHORTS;
+      const cohortType = isUniversity ? 'university levels' : 'polytechnic cohorts';
+      const { error: levelsError } = await sb.from('academic_cohorts').upsert(
+        standardCohorts.map((name) => ({ programme_id: createdProgramme.id, name, active: true })),
+        { onConflict: 'programme_id,name' },
+      );
+      if (levelsError) {
+        await loadProgrammes();
+        setError(`Programme added, but standard ${cohortType} could not be created: ${levelsError.message}`);
+        return;
+      }
       setMessage(selectedDepartmentalUnitId
         ? 'Programme added to the selected departmental unit.'
-        : 'Programme added to the selected department.');
+        : `Programme added to the selected department with standard ${cohortType}.`);
       await loadProgrammes();
     } catch (insertError) {
       setError(insertError.code === '23505'
@@ -889,6 +950,25 @@ export function AcademicDirectory({ fixedSchoolId = '', allowCohortDelete = fals
       setError(insertError.code === '23505'
         ? 'That class or cohort is already listed under this programme.'
         : `Could not add class or cohort: ${insertError.message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const addUniversityLevels = async () => {
+    setError('');
+    setMessage('');
+    setBusy(true);
+    try {
+      const { error: upsertError } = await sb.from('academic_cohorts').upsert(
+        STANDARD_UNIVERSITY_LEVELS.map((name) => ({ programme_id: programmeId, name, active: true })),
+        { onConflict: 'programme_id,name' },
+      );
+      if (upsertError) throw upsertError;
+      setMessage('Standard university levels 100, 200, 300, 400, and 500 are available for this programme.');
+      await loadCohorts();
+    } catch (upsertError) {
+      setError(`Could not add standard university levels: ${upsertError.message}`);
     } finally {
       setBusy(false);
     }
@@ -941,7 +1021,7 @@ export function AcademicDirectory({ fixedSchoolId = '', allowCohortDelete = fals
   const selectedDepartment = departments?.find((department) => department.id === departmentId);
   const selectedDepartmentalUnit = departmentalUnits?.find((unit) => unit.id === selectedDepartmentalUnitId);
   const visibleProgrammes = programmes?.filter((programme) => (
-    selectedDepartmentalUnitId
+    isUniversity && selectedDepartmentalUnitId
       ? programme.departmental_unit_id === selectedDepartmentalUnitId
       : !programme.departmental_unit_id
   )) || [];
@@ -950,13 +1030,13 @@ export function AcademicDirectory({ fixedSchoolId = '', allowCohortDelete = fals
   return (
     <section className="panel academic-directory">
       <h2>{fixedSchoolId ? 'Academic directory' : 'Institution academic directory'}</h2>
-      <p className="note">Maintain Institution → Faculty or School → Department → Programme → Class/Cohort. Students select their programme and cohort; lecturers select the target cohort when publishing a course. Use names such as “ND II · 2026/27” for a cohort.</p>
+      <p className="note">Maintain Institution → Faculty or School → Department → Programme → Class/Cohort. Universities can group programmes into departmental units. Students select their programme and cohort; lecturers select the target cohort when publishing a course.</p>
       {error && <p className="error" role="alert">{error}</p>}
       {message && <p className="ok" role="status">{message}</p>}
       {!schools.length ? <Empty>Add an active institution in Schools before creating its academic directory.</Empty> : (
         <>
           {!fixedSchoolId && <label className="field"><span>Institution</span>
-            <PillSelect className="input" value={schoolId} onChange={(event) => { setError(''); setMessage(''); setSchoolId(event.target.value); setUnitId(''); setDepartmentId(''); setProgrammeId(''); }}>
+            <PillSelect className="input" value={schoolId} onChange={(event) => { setError(''); setMessage(''); setSchoolId(event.target.value); setUnitId(''); setDepartmentId(''); setSelectedDepartmentalUnitId(''); setProgrammeId(''); }}>
               {schools.map((school) => <option key={school.id} value={school.id}>{school.short_name} — {school.name}</option>)}
             </PillSelect>
           </label>}
@@ -991,14 +1071,16 @@ export function AcademicDirectory({ fixedSchoolId = '', allowCohortDelete = fals
           )}
           {selectedDepartment && (
             <>
-              <h3>{selectedDepartment.name} departmental units</h3>
-              <form className="inline-form directory-entry-form" onSubmit={addDepartmentalUnit}>
-                <input className="input" placeholder="Departmental unit name" value={departmentalUnitName} onChange={(event) => setDepartmentalUnitName(event.target.value)} required />
-                <button className="btn btn-primary" disabled={busy || !selectedDepartment.active}>Add departmental unit</button>
-              </form>
-              {departmentalUnits === null ? <p role="status">Loading departmental units...</p> : departmentalUnits.length === 0 ? <Empty>No departmental units have been added under this department.</Empty> : (
-                <ul className="rows academic-directory-units">{departmentalUnits.map((unit) => <li key={unit.id} className={selectedDepartmentalUnitId === unit.id ? 'is-selected' : ''}><span className="academic-directory-entry"><button className="linkbtn" type="button" aria-pressed={selectedDepartmentalUnitId === unit.id} onClick={() => { setSelectedDepartmentalUnitId(unit.id); setProgrammeId(''); }}>{unit.name}</button><small>{unit.active ? 'Active' : 'Inactive'}</small></span><button className="btn btn-ghost btn-sm" type="button" disabled={busy} onClick={() => changeDirectoryStatus('departmental_units', unit, loadDepartmentalUnits)}>{unit.active ? 'Deactivate' : 'Reactivate'}</button></li>)}</ul>
-              )}
+              {isUniversity && <>
+                <h3>{selectedDepartment.name} departmental units</h3>
+                <form className="inline-form directory-entry-form" onSubmit={addDepartmentalUnit}>
+                  <input className="input" placeholder="Departmental unit name" value={departmentalUnitName} onChange={(event) => setDepartmentalUnitName(event.target.value)} required />
+                  <button className="btn btn-primary" disabled={busy || !selectedDepartment.active}>Add departmental unit</button>
+                </form>
+                {departmentalUnits === null ? <p role="status">Loading departmental units...</p> : departmentalUnits.length === 0 ? <Empty>No departmental units have been added under this department.</Empty> : (
+                  <ul className="rows academic-directory-units">{departmentalUnits.map((unit) => <li key={unit.id} className={selectedDepartmentalUnitId === unit.id ? 'is-selected' : ''}><span className="academic-directory-entry"><button className="linkbtn" type="button" aria-pressed={selectedDepartmentalUnitId === unit.id} onClick={() => { setSelectedDepartmentalUnitId(unit.id); setProgrammeId(''); }}>{unit.name}</button><small>{unit.active ? 'Active' : 'Inactive'}</small></span><button className="btn btn-ghost btn-sm" type="button" disabled={busy} onClick={() => changeDirectoryStatus('departmental_units', unit, loadDepartmentalUnits)}>{unit.active ? 'Deactivate' : 'Reactivate'}</button></li>)}</ul>
+                )}
+              </>}
               <h3>{selectedDepartmentalUnit ? `${selectedDepartmentalUnit.name} programmes` : `${selectedDepartment.name} programmes`}</h3>
               <form className="inline-form directory-entry-form" onSubmit={addProgramme}>
                 <input className="input" placeholder="Programme name" value={programmeName} onChange={(event) => setProgrammeName(event.target.value)} required />
@@ -1007,7 +1089,7 @@ export function AcademicDirectory({ fixedSchoolId = '', allowCohortDelete = fals
               {programmes === null ? <p role="status">Loading programmes...</p> : visibleProgrammes.length === 0 ? <Empty>No programmes have been added under this {selectedDepartmentalUnit ? 'departmental unit' : 'department'}.</Empty> : (
                 <ul className="rows">{visibleProgrammes.map((programme) => <li key={programme.id}><span className="academic-directory-entry"><button className="linkbtn" type="button" onClick={() => setProgrammeId(programme.id)}>{programme.name}</button><small>{programme.active ? 'Active' : 'Inactive'}</small></span><button className="btn btn-ghost btn-sm" type="button" disabled={busy} onClick={() => changeDirectoryStatus('academic_programmes', programme, loadProgrammes)}>{programme.active ? 'Deactivate' : 'Reactivate'}</button></li>)}</ul>
               )}
-              {departmentalUnits?.length > 0 && departmentProgrammes.length > 0 && (
+              {isUniversity && departmentalUnits?.length > 0 && departmentProgrammes.length > 0 && (
                 <>
                   <h3>Department-level programmes</h3>
                   <ul className="rows">{departmentProgrammes.map((programme) => <li key={programme.id}><span className="academic-directory-entry"><button className="linkbtn" type="button" onClick={() => { setSelectedDepartmentalUnitId(''); setProgrammeId(programme.id); }}>{programme.name}</button><small>{programme.active ? 'Active' : 'Inactive'}</small></span><button className="btn btn-ghost btn-sm" type="button" disabled={busy} onClick={() => changeDirectoryStatus('academic_programmes', programme, loadProgrammes)}>{programme.active ? 'Deactivate' : 'Reactivate'}</button></li>)}</ul>
@@ -1018,10 +1100,17 @@ export function AcademicDirectory({ fixedSchoolId = '', allowCohortDelete = fals
           {selectedProgramme && (
             <>
               <h3>{selectedProgramme.name} classes / cohorts</h3>
-              <form className="inline-form directory-entry-form" onSubmit={addCohort}>
-                <input className="input" placeholder="Class / cohort, e.g. ND II · 2026/27" value={cohortName} onChange={(event) => setCohortName(event.target.value)} required />
-                <button className="btn btn-primary" disabled={busy}>Add class / cohort</button>
-              </form>
+              {selectedSchool?.institution_type === 'university' ? (
+                <div className="stack">
+                  <p className="note">University cohorts follow the standard progression: 100, 200, 300, 400, then 500 Level.</p>
+                  <button className="btn btn-primary" type="button" disabled={busy} onClick={addUniversityLevels}>Ensure standard university levels</button>
+                </div>
+              ) : (
+                <form className="inline-form directory-entry-form" onSubmit={addCohort}>
+                  <input className="input" placeholder="Class / cohort, e.g. ND II · 2026/27" value={cohortName} onChange={(event) => setCohortName(event.target.value)} required />
+                  <button className="btn btn-primary" disabled={busy}>Add class / cohort</button>
+                </form>
+              )}
               {cohorts === null ? <p role="status">Loading classes and cohorts...</p> : cohorts.length === 0 ? <Empty>No classes or cohorts have been added under this programme.</Empty> : (
                 <ul className="rows">{cohorts.map((cohort) => <li key={cohort.id}><span>{cohort.name}<small>{cohort.active ? 'Active' : 'Inactive'}</small></span><span className="academic-directory-actions">
                   {allowCohortDelete && <button className="linkbtn" type="button" disabled={busy} onClick={() => setCohortDeleteTarget({ ...cohort, step: 1 })}>Delete</button>}
@@ -1887,17 +1976,18 @@ function UserManagement() {
 
   const load = useCallback(async () => {
     setError('');
-    const peopleResult = await sb.from('profiles').select('id,display_name,full_name,email,role,primary_role,available_roles,approved,disabled_at,school_id,school:schools(short_name,name)')
-      .in('role', ['student', 'lecturer', 'institution_admin', 'general_course_rep', 'non_academic_staff']).order('display_name');
-    if (peopleResult.error) {
-      const loadError = peopleResult.error;
+    try {
+      const peopleResult = await sb.from('profiles')
+        .select('id,display_name,full_name,email,role,primary_role,available_roles,approved,disabled_at,school_id')
+        .in('role', ['student', 'lecturer', 'institution_admin', 'general_course_rep', 'non_academic_staff'])
+        .order('display_name');
+      if (peopleResult.error) throw peopleResult.error;
+      setPeople(await attachSchoolsToProfiles(peopleResult.data || []));
+    } catch (loadError) {
       console.error('Could not load account administration:', loadError);
       setError(`Could not load accounts: ${loadError.message}`);
       setPeople([]);
-      return;
     }
-    const rows = peopleResult.data || [];
-    setPeople(rows);
   }, []);
 
   useEffect(() => { load(); }, [load]);
@@ -1946,12 +2036,42 @@ function UserManagement() {
     }
   };
 
+  const removeStaleProfile = async (person) => {
+    const busyKey = `${person.id}:stale-profile`;
+    const confirmed = await confirm({
+      title: 'Remove stale Swint profile?',
+      message: `Remove ${person.display_name || person.full_name} (${person.email}) and linked Swint' records without contacting Firebase? Use this only if you have already confirmed that this person’s Firebase Authentication account was deleted. This cannot be undone and will not reverse provider-side payments.`,
+      confirmLabel: 'Remove stale profile',
+      cancelLabel: 'Cancel',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
+    setError('');
+    setMessage('');
+    setBusy(busyKey);
+    try {
+      await invokeFunction('admin-delete-account', { profile_id: person.id, auth_already_deleted: true });
+      setMessage(`${person.display_name || person.full_name}'s stale Swint profile and linked Swint' data were deleted. Firebase Authentication was not contacted.`);
+      await load();
+    } catch (deleteError) {
+      try {
+        await load();
+      } catch (refreshError) {
+        console.error('Could not refresh account state after a failed cleanup:', refreshError);
+      }
+      setError(`Could not remove the stale profile: ${deleteError.message}`);
+    } finally {
+      setBusy('');
+    }
+  };
+
   return (
     <div className="stack">
+      <SuperAdminInvites />
       <InstitutionAdminInvites />
       <section className="panel">
         <h2>People management</h2>
-        <p className="note">Manage students, lecturers, Institution Admins, General Course Reps, and non-academic staff in one place. Disabling blocks new sessions while retaining data. Permanent deletion removes the Firebase Authentication account, Swint' profile, and linked Swint' records; it does not reverse or delete provider-side payments. Pending, flagged, or unpaid payouts block deletion.</p>
+        <p className="note">Manage students, lecturers, Institution Admins, General Course Reps, and non-academic staff in one place. Disabling blocks new sessions while retaining data. Permanent deletion removes the Firebase Authentication account, Swint' profile, and linked Swint' records; it does not reverse or delete provider-side payments. Pending, flagged, or unpaid payouts block deletion. Use the separate stale-profile action only after confirming the Firebase Authentication account is already deleted.</p>
         {error && <p className="error" role="alert">{error}</p>}
         {message && <p className="ok" role="status">{message}</p>}
         {people === null ? <p role="status">Loading accounts...</p> : people.length === 0 ? <Empty>No accounts were found.</Empty> : (
@@ -1961,7 +2081,12 @@ function UserManagement() {
                 <td data-label="Person"><div><b>{person.display_name || person.full_name}</b><br /><small>{person.email}</small><br /><small>Roles: {[...new Set([person.primary_role, person.role, ...(Array.isArray(person.available_roles) ? person.available_roles : [])].filter(Boolean))].map((role) => role.replaceAll('_', ' ')).join(' · ')}{person.role === 'lecturer' && !person.approved ? ' · awaiting approval' : ''}</small></div></td>
                 <td data-label="Institution"><div>{person.school?.short_name || 'No institution'}<br /><small>{person.school?.name}</small></div></td>
                 <td data-label="Access"><button className={`btn btn-sm ${person.disabled_at ? 'btn-ghost' : 'btn-primary'} people-action-button`} disabled={Boolean(busy)} onClick={() => toggleAccount(person)}>{person.disabled_at ? 'Enable access' : 'Disable access'}</button></td>
-                <td data-label="Permanent deletion"><button className="btn btn-ghost btn-sm danger-button people-action-button" disabled={Boolean(busy)} onClick={() => permanentlyDeleteAccount(person)}>{busy === person.id ? 'Deleting...' : 'Permanently delete'}</button></td>
+                <td data-label="Permanent deletion">
+                  <div className="stack">
+                    <button className="btn btn-ghost btn-sm danger-button people-action-button" disabled={Boolean(busy)} onClick={() => permanentlyDeleteAccount(person)}>{busy === person.id ? 'Deleting...' : 'Permanently delete'}</button>
+                    <button className="btn btn-ghost btn-sm people-action-button" disabled={Boolean(busy)} onClick={() => removeStaleProfile(person)}>{busy === `${person.id}:stale-profile` ? 'Removing...' : 'Auth deleted? Clean up profile'}</button>
+                  </div>
+                </td>
               </tr>
             ))}
           </Table>
@@ -2237,17 +2362,19 @@ export function LecturerApprovals({ fixedSchoolId = '' }) {
   const [pending, setPending] = useState(null);
   const [approved, setApproved] = useState([]);
   const [revoked, setRevoked] = useState([]);
+  const [photoUrls, setPhotoUrls] = useState({});
   const [busyId, setBusyId] = useState('');
   const [error, setError] = useState('');
   const { confirm, dialog: confirmationDialog } = useConfirmDialog();
   const load = useCallback(async () => {
     try {
-      let pendingQuery = sb.from('profiles').select('id,full_name,email,school:schools(short_name)')
-        .eq('role', 'lecturer').eq('lecturer_approval_status', 'pending').is('disabled_at', null);
-      let approvedQuery = sb.from('profiles').select('id,full_name,email,school:schools(short_name)')
-        .eq('role', 'lecturer').eq('lecturer_approval_status', 'approved').is('disabled_at', null);
-      let revokedQuery = sb.from('profiles').select('id,full_name,email,school:schools(short_name)')
-        .eq('role', 'lecturer').eq('lecturer_approval_status', 'revoked').is('disabled_at', null);
+      const reviewableRoles = fixedSchoolId ? ['lecturer'] : ['lecturer', 'non_academic_staff'];
+      let pendingQuery = sb.from('profiles').select('id,full_name,email,school_id,role,identity_photo_path')
+        .in('role', reviewableRoles).eq('lecturer_approval_status', 'pending').is('disabled_at', null);
+      let approvedQuery = sb.from('profiles').select('id,full_name,email,school_id,role,identity_photo_path')
+        .in('role', reviewableRoles).eq('lecturer_approval_status', 'approved').is('disabled_at', null);
+      let revokedQuery = sb.from('profiles').select('id,full_name,email,school_id,role,identity_photo_path')
+        .in('role', reviewableRoles).eq('lecturer_approval_status', 'revoked').is('disabled_at', null);
       if (fixedSchoolId) {
         pendingQuery = pendingQuery.eq('school_id', fixedSchoolId);
         approvedQuery = approvedQuery.eq('school_id', fixedSchoolId);
@@ -2261,10 +2388,16 @@ export function LecturerApprovals({ fixedSchoolId = '' }) {
       if (pendingResult.error || approvedResult.error || revokedResult.error) {
         throw pendingResult.error || approvedResult.error || revokedResult.error;
       }
+      const [pendingRows, approvedRows, revokedRows] = await Promise.all([
+        attachSchoolsToProfiles(pendingResult.data || []),
+        attachSchoolsToProfiles(approvedResult.data || []),
+        attachSchoolsToProfiles(revokedResult.data || []),
+      ]);
       setError('');
-      setPending(pendingResult.data || []);
-      setApproved(approvedResult.data || []);
-      setRevoked(revokedResult.data || []);
+      setPending(pendingRows);
+      setApproved(approvedRows);
+      setRevoked(revokedRows);
+      setPhotoUrls({});
     } catch (loadError) {
       setError(`Could not load lecturer approvals: ${loadError.message}`);
       setPending([]);
@@ -2290,15 +2423,24 @@ export function LecturerApprovals({ fixedSchoolId = '' }) {
   }, [fixedSchoolId, load]);
   const review = async (id, decision) => {
     setError('');
-    if (decision !== 'approve') {
+    const applicant = [...(pending || []), ...approved, ...revoked].find((row) => row.id === id);
+    const applicantLabel = applicant?.role === 'non_academic_staff' ? 'staff application' : 'lecturer request';
+    if (decision !== 'approve' || applicant?.role === 'non_academic_staff') {
+      const grantingStaffRole = decision === 'approve' && applicant?.role === 'non_academic_staff';
       const confirmed = await confirm({
-        title: decision === 'reject' ? 'Decline lecturer request?' : 'Revoke lecturer approval?',
-        message: decision === 'reject'
-          ? 'This lecturer request will be declined, and the account will not be able to publish payment items.'
-          : 'This lecturer will lose approval and will no longer be able to publish payment items.',
-        confirmLabel: decision === 'reject' ? 'Decline request' : 'Revoke approval',
+        title: grantingStaffRole
+          ? 'Grant the non-academic staff role?'
+          : decision === 'reject' ? `Decline ${applicantLabel}?` : `Revoke ${applicantLabel} approval?`,
+        message: grantingStaffRole
+          ? 'This enables the applicant’s non-academic staff account. Their private identity photo will be deleted after 48 hours.'
+          : decision === 'reject'
+          ? 'This application will be declined and its identity photo will be deleted immediately.'
+          : 'This staff member will lose approval and the identity photo will be deleted immediately.',
+        confirmLabel: grantingStaffRole
+          ? 'Grant staff role'
+          : decision === 'reject' ? 'Decline request' : 'Revoke approval',
         cancelLabel: 'Cancel',
-        tone: 'danger',
+        tone: grantingStaffRole ? 'default' : 'danger',
       });
       if (!confirmed) return;
     }
@@ -2309,39 +2451,69 @@ export function LecturerApprovals({ fixedSchoolId = '' }) {
         p_decision: decision,
       });
       if (reviewError) throw reviewError;
+      let cleanupMessage = '';
+      if (decision !== 'approve' && applicant?.identity_photo_path) {
+        try {
+          await invokeFunction('applicant-identity-photo', { action: 'delete', profile_id: id });
+        } catch (cleanupError) {
+          cleanupMessage = `The review decision was saved, but photo removal will be retried automatically: ${cleanupError.message}`;
+        }
+      }
       await load();
+      if (cleanupMessage) setError(cleanupMessage);
     } catch (reviewError) {
-      setError(`Could not ${decision} this lecturer: ${reviewError.message}`);
+      setError(`Could not ${decision} this application: ${reviewError.message}`);
     } finally {
       setBusyId('');
     }
   };
+  const viewPhoto = async (id) => {
+    setError('');
+    try {
+      const { url } = await invokeFunction('applicant-identity-photo', { action: 'view', profile_id: id });
+      setPhotoUrls((current) => ({ ...current, [id]: url }));
+    } catch (photoError) {
+      setError(`Could not open this identity photo: ${photoError.message}`);
+    }
+  };
+  const applicantLabel = (applicant) => applicant.role === 'non_academic_staff' ? 'Non-academic staff' : 'Lecturer';
+  const applicantDetails = (applicant) => (
+    <>
+      <div><b>{applicant.full_name}</b><span>{applicant.email}{!fixedSchoolId && ` at ${applicant.school?.short_name}`}</span><small>{applicantLabel(applicant)}</small></div>
+      {applicant.identity_photo_path ? photoUrls[applicant.id]
+        ? <span className="identity-photo-review"><img src={photoUrls[applicant.id]} alt={`${applicant.full_name}'s identity-review photo`} /><button className="btn btn-ghost btn-sm" type="button" onClick={() => setPhotoUrls((current) => { const next = { ...current }; delete next[applicant.id]; return next; })}>Hide photo</button></span>
+        : <button className="btn btn-ghost btn-sm" type="button" onClick={() => viewPhoto(applicant.id)}>View identity photo</button>
+        : <small>No identity photo on record.</small>}
+    </>
+  );
   if (!pending) return <p>Loading...</p>;
   return <section className="panel institution-lecturer-approvals">
-    <h2>Lecturer approvals</h2>
-    <p className="note">Review lecturer requests for your institution. Decisions update for both administrator portals immediately.</p>
+    <h2>Lecturer and staff approvals</h2>
+    <p className="note">{fixedSchoolId
+      ? 'Review lecturer applications for your institution. Non-academic staff roles are granted only by the Super Admin.'
+      : 'Review lecturer and non-academic staff applications. Approving a non-academic staff application grants that role and enables the applicant’s staff account.'} Identity photos are private, visible only to authorized administrators, and deleted immediately on rejection or 48 hours after approval.</p>
     {error && <p className="error" role="alert">{error}</p>}
-    {pending.length === 0 ? <Empty>No lecturers are waiting for approval.</Empty> : (
+    {pending.length === 0 ? <Empty>No lecturer or staff applications are waiting for approval.</Empty> : (
       <ul className="rows">{pending.map((lecturer) => (<li key={lecturer.id}>
-        <div><b>{lecturer.full_name}</b><span>{lecturer.email}{!fixedSchoolId && ` at ${lecturer.school?.short_name}`}</span></div>
+        {applicantDetails(lecturer)}
         <div className="lecturer-approval-actions">
           <button className="btn btn-ghost btn-sm" type="button" disabled={busyId === lecturer.id} onClick={() => review(lecturer.id, 'reject')}>{busyId === lecturer.id ? 'Saving...' : 'Decline request'}</button>
-          <button className="btn btn-primary btn-sm" type="button" disabled={busyId === lecturer.id} onClick={() => review(lecturer.id, 'approve')}>{busyId === lecturer.id ? 'Saving...' : 'Approve'}</button>
+          <button className="btn btn-primary btn-sm" type="button" disabled={busyId === lecturer.id} onClick={() => review(lecturer.id, 'approve')}>{busyId === lecturer.id ? 'Saving...' : lecturer.role === 'non_academic_staff' ? 'Grant staff role' : 'Approve lecturer'}</button>
         </div>
       </li>))}</ul>
     )}
-    <h3>Approved lecturers</h3>
-    {approved.length === 0 ? <p className="note">No approved lecturers to revoke.</p> : (
+    <h3>Approved staff accounts</h3>
+    {approved.length === 0 ? <p className="note">No approved lecturer or staff accounts to revoke.</p> : (
       <ul className="rows">{approved.map((lecturer) => (<li key={lecturer.id}>
-        <div><b>{lecturer.full_name}</b><span>{lecturer.email}{!fixedSchoolId && ` at ${lecturer.school?.short_name}`}</span></div>
-        <button className="btn btn-ghost btn-sm" type="button" disabled={busyId === lecturer.id} onClick={() => review(lecturer.id, 'revoke')}>{busyId === lecturer.id ? 'Saving...' : 'Revoke approval'}</button>
+        {applicantDetails(lecturer)}
+        <button className="btn btn-ghost btn-sm" type="button" disabled={busyId === lecturer.id} onClick={() => review(lecturer.id, 'revoke')}>{busyId === lecturer.id ? 'Saving...' : lecturer.role === 'non_academic_staff' ? 'Revoke staff role' : 'Revoke approval'}</button>
       </li>))}</ul>
     )}
     {revoked.length > 0 && <>
       <h3>Revoked approvals</h3>
       <ul className="rows">{revoked.map((lecturer) => (<li key={lecturer.id}>
-        <div><b>{lecturer.full_name}</b><span>{lecturer.email}{!fixedSchoolId && ` at ${lecturer.school?.short_name}`}</span></div>
-        <button className="btn btn-primary btn-sm" type="button" disabled={busyId === lecturer.id} onClick={() => review(lecturer.id, 'approve')}>{busyId === lecturer.id ? 'Saving...' : 'Restore approval'}</button>
+        {applicantDetails(lecturer)}
+        <button className="btn btn-primary btn-sm" type="button" disabled={busyId === lecturer.id} onClick={() => review(lecturer.id, 'approve')}>{busyId === lecturer.id ? 'Saving...' : lecturer.role === 'non_academic_staff' ? 'Restore staff role' : 'Restore approval'}</button>
       </li>))}</ul>
     </>}
     {confirmationDialog}
@@ -2367,7 +2539,7 @@ function AdminAlerts({ onNavigate }) {
       const [pendingPayments, flaggedPayments, pendingLecturers, openSupport, heldPayouts] = await Promise.all([
         sb.from('payments').select('id', { count: 'exact', head: true }).in('status', ['pending', 'initiated']),
         sb.from('payments').select('id', { count: 'exact', head: true }).not('flag', 'is', null),
-        sb.from('profiles').select('id', { count: 'exact', head: true }).eq('role', 'lecturer').eq('lecturer_approval_status', 'pending'),
+        sb.from('profiles').select('id', { count: 'exact', head: true }).in('role', ['lecturer', 'non_academic_staff']).eq('lecturer_approval_status', 'pending'),
         sb.from('support_requests').select('id', { count: 'exact', head: true }).eq('status', 'open').is('recipient_id', null),
         rpc('admin_held'),
       ]);
@@ -2409,7 +2581,10 @@ function AdminAlerts({ onNavigate }) {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, refreshSoon)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'support_requests' }, refreshSoon)
       .subscribe((status) => {
-        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+        if (status === 'SUBSCRIBED') {
+          setError('');
+          refreshSoon();
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
           setError('Live operation updates are unavailable. Use Refresh to check the latest counts.');
         }
       });

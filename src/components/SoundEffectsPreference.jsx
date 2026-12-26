@@ -1,12 +1,12 @@
 import { Volume2, VolumeX } from 'lucide-react';
 import { useSoundEffects } from './SoundEffectsContext.jsx';
 
-export default function SoundEffectsPreference() {
+export default function SoundEffectsPreference({ className = '' }) {
   const { enabled, setEnabled } = useSoundEffects();
   const Icon = enabled ? Volume2 : VolumeX;
 
   return (
-    <section className="ambient-audio-preference sound-effects-preference" aria-labelledby="sound-effects-preference-title">
+    <section className={`ambient-audio-preference sound-effects-preference${className ? ` ${className}` : ''}`} aria-labelledby="sound-effects-preference-title">
       <div>
         <p className="eyebrow">SOUND EFFECTS</p>
         <h2 id="sound-effects-preference-title">Button and payment sounds</h2>

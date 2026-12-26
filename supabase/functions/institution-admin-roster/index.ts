@@ -35,7 +35,7 @@ async function firebaseAccessToken() {
 Deno.serve(handler(async (req) => {
   const actor = await requireUser(req);
   if (actor.role !== 'super_admin') throw new HttpError(403, 'Only Super Admin can view institution administrator roster.');
-  const rosterSelect = 'id,full_name,email,created_at,school_id,role,primary_role,available_roles,school:schools(id,name,short_name)';
+  const rosterSelect = 'id,full_name,email,created_at,school_id,role,primary_role,available_roles';
   const [byRole, byPrimaryRole, byAvailableRoles] = await Promise.all([
     db.from('profiles').select(rosterSelect).eq('role', 'institution_admin'),
     db.from('profiles').select(rosterSelect).eq('primary_role', 'institution_admin'),
@@ -47,8 +47,19 @@ Deno.serve(handler(async (req) => {
     [...(byRole.data || []), ...(byPrimaryRole.data || []), ...(byAvailableRoles.data || [])]
       .map((admin) => [admin.id, admin] as const),
   );
-  const admins = [...adminsById.values()]
-    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+  const admins = [...adminsById.values()];
+  const schoolIds = [...new Set(admins.map((admin) => admin.school_id).filter((id): id is string => typeof id === 'string'))];
+  const { data: schools, error: schoolError } = schoolIds.length
+    ? await db.from('schools').select('id,name,short_name').in('id', schoolIds)
+    : { data: [], error: null };
+  if (schoolError) throw schoolError;
+  const schoolById = new Map((schools || []).map((school: { id: string; name: string; short_name: string }) => [school.id, school]));
+  const adminsWithSchools = admins.map((admin) => ({
+    ...admin,
+    school: typeof admin.school_id === 'string' ? schoolById.get(admin.school_id) || null : null,
+  }));
+  const sortedAdmins = adminsWithSchools
+    .sort((a, b) => new Date(String(b.created_at || 0)).getTime() - new Date(String(a.created_at || 0)).getTime());
 
   let firebaseUsers: Record<string, { lastLoginAt?: string; createdAt?: string }> = {};
   try {
@@ -68,7 +79,7 @@ Deno.serve(handler(async (req) => {
   }
 
   return json({
-    admins: (admins || []).map((admin: any) => ({
+    admins: sortedAdmins.map((admin: any) => ({
       ...admin,
       firebase_created_at: firebaseUsers[admin.id]?.createdAt ? new Date(Number(firebaseUsers[admin.id].createdAt)).toISOString() : null,
       firebase_last_login_at: firebaseUsers[admin.id]?.lastLoginAt ? new Date(Number(firebaseUsers[admin.id].lastLoginAt)).toISOString() : null,

@@ -6,6 +6,7 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, apikey, content-type',
 };
 const appOrigin = 'https://swint-2027.web.app';
+const legacySiteFavicon = new URL('https://nuukknqtpugtknqyygbp.supabase.co/storage/v1/object/public/site-assets/site-favicon/78e0d086-03da-49c2-bd29-3e9aee2a7e3f.png');
 
 Deno.serve(async (request) => {
   if (request.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
@@ -41,6 +42,9 @@ Deno.serve(async (request) => {
       resolved = new URL(fallback, appOrigin);
     }
     if (!['https:', 'http:'].includes(resolved.protocol)) resolved = new URL(fallback, appOrigin);
+    if (resolved.origin === legacySiteFavicon.origin && resolved.pathname === legacySiteFavicon.pathname) {
+      resolved = new URL(fallback, appOrigin);
+    }
     if (data.updated_at) resolved.searchParams.set('v', data.updated_at);
     return resolved.href;
   };

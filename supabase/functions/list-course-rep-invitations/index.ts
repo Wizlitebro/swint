@@ -1,9 +1,10 @@
 import { db, handler, HttpError, json, requireUser } from '../_shared/util.ts';
+import { hasApprovedLecturerAccess } from '../_shared/lecturer-access.ts';
 
 Deno.serve(handler(async (req) => {
   if (req.method !== 'POST') throw new HttpError(405, 'Use POST to list course-rep invitations.');
   const me = await requireUser(req);
-  if (me.role !== 'lecturer' || !me.approved) {
+  if (!hasApprovedLecturerAccess(me)) {
     throw new HttpError(403, 'Only approved lecturers can view course-rep invitations.');
   }
 
